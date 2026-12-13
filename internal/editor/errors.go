@@ -22,6 +22,11 @@ func (m *Model) showError(msg string) tea.Cmd {
 
 type clearErrorMsg struct{}
 
+// LogPanic writes a recovered panic and its stack to ~/.cmdit/cmdit.log.
+func LogPanic(r any) {
+	logError(fmt.Errorf("panic: %v", r), "recovered panic")
+}
+
 // logError writes an error to ~/.cmdit/cmdit.log with context.
 func logError(err error, context string) {
 	home, e := os.UserHomeDir()
@@ -29,7 +34,10 @@ func logError(err error, context string) {
 		return
 	}
 	logDir := filepath.Join(home, ".cmdit")
-	os.MkdirAll(logDir, 0700)
+	if e := os.MkdirAll(logDir, 0700); e != nil {
+		return
+	}
+	_ = os.Chmod(logDir, 0700)
 
 	f, e := os.OpenFile(filepath.Join(logDir, "cmdit.log"),
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
@@ -37,21 +45,8 @@ func logError(err error, context string) {
 		return
 	}
 	defer f.Close()
+	_ = f.Chmod(0600)
 
 	timestamp := time.Now().Format("2006-01-02 15:04:05")
 	fmt.Fprintf(f, "[%s] %s: %v\n%s\n", timestamp, context, err, debug.Stack())
-}
-
-// safeRun wraps a function with panic recovery.
-// Returns the original tea.Msg or a clearErrorMsg on panic.
-func safeRun(fn func() tea.Msg) tea.Cmd {
-	return func() tea.Msg {
-		defer func() {
-			if r := recover(); r != nil {
-				err := fmt.Errorf("panic: %v", r)
-				logError(err, "recovered panic")
-			}
-		}()
-		return fn()
-	}
 }

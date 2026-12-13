@@ -58,12 +58,12 @@ func TestFormatGoFile(t *testing.T) {
 	}
 }
 
-func TestFormatResetsUndo(t *testing.T) {
+func TestFormatPreservesUndo(t *testing.T) {
 	m := New()
 	m.mode = ModeNormal
 	m.language = "Go"
 	m.buf = buffer.NewBufferFromString("package main\nfunc main(){}\n")
-	m.undoStack.Push(buffer.Operation{Type: "insert", Pos: 0, Text: "test"})
+	m.undoStack.Push(buffer.Operation{Pos: 0, Old: "", New: "test"})
 
 	if !m.undoStack.CanUndo() {
 		t.Fatal("should have undo before format")
@@ -71,7 +71,7 @@ func TestFormatResetsUndo(t *testing.T) {
 
 	m.applyFormat()
 
-	if m.undoStack.CanUndo() {
-		t.Error("undo stack should be cleared after format")
+	if !m.undoStack.CanUndo() {
+		t.Error("format must preserve the previous history")
 	}
 }

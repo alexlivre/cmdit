@@ -3,31 +3,35 @@ package editor
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/alexlivre/cmdit/internal/highlight"
+	"github.com/alexlivre/cmdit/internal/render"
 )
+
+type hlCacheEntry struct {
+	text  string
+	lang  string
+	theme string
+	segs  []highlight.StyledSegment
+}
 
 // View renders the editor UI.
 func (m *Model) View() string {
-	if m.mode == ModeWelcome {
+	switch m.mode {
+	case ModeWelcome:
 		return m.renderWelcome()
-	}
-	if m.mode == ModePalette {
+	case ModePalette:
 		return m.renderPalette()
-	}
-	if m.mode == ModeFilePicker {
+	case ModeFilePicker:
 		return m.renderFilePicker()
-	}
-	if m.mode == ModeSaveAs {
+	case ModeSaveAs:
 		return m.renderSaveAs()
-	}
-	if m.mode == ModeConfirm {
+	case ModeConfirm:
 		return m.renderConfirm()
-	}
-	if m.mode == ModeGoToLine {
+	case ModeGoToLine:
 		return m.renderGoToLine()
 	}
 
@@ -37,293 +41,451 @@ func (m *Model) View() string {
 	)
 }
 
-// renderContent renders the text content area with line numbers, search bar, and indent guides.
+func (m *Model) barLines() int {
+	n := 0
+	if m.mode == ModeSearch || m.mode == ModeReplace {
+		n++
+	}
+	if m.mode == ModeRename {
+		n++
+	}
+	return n
+}
+
+func (m *Model) contentHeight() int {
+	h := m.viewport.Height() - m.barLines()
+	if h < 1 {
+		h = 1
+	}
+	return h
+}
+
+func (m *Model) textWidth() int {
+	width := m.viewport.Width() - m.lineNumberWidth() - 1
+	if width < 5 {
+		width = 5
+	}
+	return width
+}
+
+// renderContent renders the visible buffer rows plus any input bar.
 func (m *Model) renderContent() string {
 	var parts []string
-
-	// Search/replace bar
 	if m.mode == ModeSearch || m.mode == ModeReplace {
 		parts = append(parts, m.renderSearchBar())
 	}
-	// Rename bar
 	if m.mode == ModeRename {
 		parts = append(parts, m.renderRenameBar())
 	}
 
-	// Main content
-	lines := m.buf.Lines()
+	width := m.viewport.Width()
+	if width < 1 {
+		width = 1
+	}
+	height := m.contentHeight()
+	textWidth := m.textWidth()
 	lineNumWidth := m.lineNumberWidth()
-	contentHeight := m.viewport.Height()
-	if m.mode == ModeSearch || m.mode == ModeReplace {
-		contentHeight -= 1
-	}
-	if m.mode == ModeRename {
-		contentHeight -= 1
-	}
 
-	textWidth := m.viewport.Width() - lineNumWidth - 1
-	if textWidth < 5 {
-		textWidth = 5
+	start := m.viewport.ScrollY()
+	if start < 0 {
+		start = 0
 	}
-
-	var visibleLines []string
-
+	if start >= m.buf.LineCount() {
+		start = m.buf.LineCount() - 1
+	}
+	sub := 0
 	if m.config.WordWrap {
-		displayLineCount := 0
-		for i := m.viewport.ScrollY(); i < len(lines) && displayLineCount < contentHeight; i++ {
-			wrapped := wrapText(lines[i], textWidth)
-			for wi, wl := range wrapped {
-				if displayLineCount >= contentHeight {
-					break
-				}
-				var prefix string
-				if wi == 0 {
-					lineNum := fmt.Sprintf("%*d ", lineNumWidth, i+1)
-					prefix = m.lineNumStyle.Render(lineNum)
-				} else {
-					prefix = strings.Repeat(" ", lineNumWidth+1)
-				}
+		sub = m.viewport.ScrollSubRow()
+	}
 
-				lineWithGuides := m.applyIndentGuides(wl, wl)
-				segments := m.highlighter.HighlightLine(lineWithGuides, m.language)
-				lineText := highlight.RenderSegments(segments)
-
-				if len(m.searchMatches) > 0 {
-					lineText = m.applySearchHighlight(lineText, i)
-				}
-
-				if len(lineText) > textWidth {
-					lineText = lineText[:textWidth]
-				}
-
-				visibleLines = append(visibleLines, prefix+lineText)
-				displayLineCount++
-			}
+	rows := make([]string, 0, height)
+	for i := start; i < m.buf.LineCount() && len(rows) < height; i++ {
+		line := m.styledLine(i)
+		var bands [][2]int
+		if m.config.WordWrap {
+			bands = render.Wrap(line.WrapText(), textWidth)
+		} else {
+			left := m.viewport.ScrollX()
+			bands = [][2]int{{left, left + textWidth}}
 		}
-	} else {
-		for i := m.viewport.ScrollY(); i < len(lines) && i < m.viewport.ScrollY()+contentHeight; i++ {
-			lineNum := fmt.Sprintf("%*d ", lineNumWidth, i+1)
-			styledLineNum := m.lineNumStyle.Render(lineNum)
 
-			rawLine := lines[i]
-			displayLine := rawLine
-			if m.hasSelection() {
-				displayLine = m.applySelectionToLine(rawLine, i)
+		for bi, band := range bands {
+			if i == start && bi < sub {
+				continue
 			}
-			lineWithGuides := m.applyIndentGuides(displayLine, rawLine)
-			segments := m.highlighter.HighlightLine(lineWithGuides, m.language)
-			lineText := highlight.RenderSegments(segments)
-
-			if len(m.searchMatches) > 0 {
-				lineText = m.applySearchHighlight(lineText, i)
+			if len(rows) >= height {
+				break
 			}
 
-			// Horizontal scroll
-			if m.viewport.ScrollX() > 0 && m.viewport.ScrollX() < len(lineText) {
-				lineText = lineText[m.viewport.ScrollX():]
+			left := band[0]
+			if !m.config.WordWrap {
+				left = m.viewport.ScrollX()
 			}
-			if len(lineText) > textWidth {
-				lineText = lineText[:textWidth]
-			}
+			window := line.RenderWindow(left, left+textWidth)
 
-			visibleLines = append(visibleLines, styledLineNum+lineText)
+			prefix := render.Blank(lineNumWidth + 1)
+			if bi == 0 {
+				prefix = m.lineNumStyle.Render(fmt.Sprintf("%*d ", lineNumWidth, i+1))
+			}
+			rows = append(rows, render.Fit(prefix+window, width))
 		}
 	}
 
-	content := strings.Join(visibleLines, "\n")
-	contentStyle := lipgloss.NewStyle().
-		Width(m.viewport.Width()).
-		Height(contentHeight)
+	blank := render.Blank(width)
+	for len(rows) < height {
+		rows = append(rows, blank)
+	}
 
-	parts = append(parts, contentStyle.Render(content))
-	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+	parts = append(parts, strings.Join(rows, "\n"))
+	return strings.Join(parts, "\n")
 }
 
-// applyIndentGuides draws subtle vertical lines at each indent level.
-func (m *Model) applyIndentGuides(lineText string, rawLine string) string {
-	if strings.TrimSpace(rawLine) == "" {
-		return lineText
+// styledLine builds one buffer line with syntax, selection and search overlays.
+func (m *Model) styledLine(line int) render.Line {
+	raw := m.buf.Line(line)
+	segs := m.highlightedLine(line, raw)
+	spans := make([]render.Span, len(segs))
+	for i, seg := range segs {
+		spans[i] = render.Span{Text: seg.Text, Style: seg.Style}
+	}
+	rendered := render.Build(raw, spans)
+
+	lineStart := m.buf.LineStart(line)
+	lineEnd := lineStart + len([]rune(raw))
+
+	if m.hasSelection() {
+		start, end := m.normalizedSelection()
+		clipStart := max(start, lineStart)
+		clipEnd := min(end, lineEnd)
+		if clipStart < clipEnd {
+			rendered.Restyle(clipStart-lineStart, clipEnd-lineStart, m.selectionStyle)
+		}
 	}
 
-	indent := 0
-	for _, r := range rawLine {
-		if r == ' ' {
-			indent++
-		} else if r == '\t' {
-			indent += 4
-		} else {
+	if len(m.searchMatches) > 0 && m.searchQuery != "" {
+		queryLen := len([]rune(m.searchQuery))
+		for _, pos := range m.searchMatches {
+			if pos >= lineEnd {
+				break
+			}
+			if pos+queryLen <= lineStart {
+				continue
+			}
+			start := max(pos, lineStart) - lineStart
+			end := min(pos+queryLen, lineEnd) - lineStart
+			rendered.Restyle(start, end, m.matchStyle)
+		}
+		if m.searchCurrent >= 0 && m.searchCurrent < len(m.searchMatches) {
+			pos := m.searchMatches[m.searchCurrent]
+			if pos >= lineStart && pos < lineEnd {
+				start := pos - lineStart
+				end := min(pos+queryLen, lineEnd) - lineStart
+				rendered.Restyle(start, end, m.currentMatch)
+			}
+		}
+	}
+
+	rendered.Expand(tabDisplayWidth, true)
+	return rendered
+}
+
+func (m *Model) highlightedLine(line int, raw string) []highlight.StyledSegment {
+	theme := m.highlighter.Theme()
+	if entry, ok := m.hlCache[line]; ok &&
+		entry.text == raw && entry.lang == m.language && entry.theme == theme {
+		return entry.segs
+	}
+	segs := m.highlighter.HighlightLine(raw, m.language)
+	if m.hlCache == nil || len(m.hlCache) > 20000 {
+		m.hlCache = make(map[int]hlCacheEntry)
+	}
+	m.hlCache[line] = hlCacheEntry{text: raw, lang: m.language, theme: theme, segs: segs}
+	return segs
+}
+
+// layoutBands returns the visual bands of a line for word wrap.
+func (m *Model) layoutBands(line, textWidth int) [][2]int {
+	l := render.Build(m.buf.Line(line), nil)
+	l.Expand(tabDisplayWidth, true)
+	return render.Wrap(l.WrapText(), textWidth)
+}
+
+// ensureCursorVisible scrolls the viewport to keep the cursor visible, with a
+// two-line scrolloff and sub-row awareness when word wrap is on.
+func (m *Model) ensureCursorVisible() {
+	width := m.textWidth()
+	height := m.contentHeight()
+
+	if !m.config.WordWrap {
+		margin := 0
+		if m.buf.LineCount() > height {
+			margin = min(2, height/4)
+		}
+		m.viewport.EnsureVisibleWithMargin(m.cursor.Line, m.displayCursorCol(), margin)
+		return
+	}
+
+	bands := m.layoutBands(m.cursor.Line, width)
+	cell := m.displayCursorCol()
+	cursorBand := len(bands) - 1
+	for i, band := range bands {
+		if cell < band[1] {
+			cursorBand = i
 			break
 		}
 	}
 
-	if indent < 4 {
-		return lineText
+	scrollY := m.viewport.ScrollY()
+	if scrollY >= m.buf.LineCount() {
+		scrollY = m.buf.LineCount() - 1
+	}
+	sub := m.viewport.ScrollSubRow()
+	if m.cursor.Line < scrollY {
+		scrollY = m.cursor.Line
+		sub = 0
 	}
 
-	runes := []rune(lineText)
-	var b strings.Builder
-	b.Grow(len(runes) + indent/4*3)
-	for i, r := range runes {
-		if i > 0 && i < indent && i%4 == 0 {
-			b.WriteString(m.indentGuideStyle.Render("│"))
-		} else {
-			b.WriteRune(r)
-		}
+	startBands := m.layoutBands(scrollY, width)
+	if sub >= len(startBands) {
+		sub = len(startBands) - 1
 	}
-	return b.String()
+	if sub < 0 {
+		sub = 0
+	}
+
+	rows := -sub
+	for l := scrollY; l < m.cursor.Line; l++ {
+		rows += len(m.layoutBands(l, width))
+	}
+	visual := rows + cursorBand
+
+	margin := 0
+	if m.buf.LineCount() > height {
+		margin = min(2, height/4)
+	}
+	if visual < margin {
+		scrollY, sub = m.scrollRowsUp(scrollY, sub, margin-visual, width)
+	}
+	if visual >= height-margin {
+		scrollY, sub = m.scrollRowsDown(scrollY, sub, visual-(height-1-margin), width)
+	}
+
+	m.viewport.ScrollTo(scrollY, m.viewport.ScrollX())
+	m.viewport.SetScrollSubRow(sub)
 }
 
-// applySelectionToLine highlights the selected range on a raw (unstyled) line.
-func (m *Model) applySelectionToLine(rawLine string, lineIdx int) string {
-	lineStart := m.buf.LineStart(lineIdx)
-	runes := []rune(rawLine)
-	lineEnd := lineStart + len(runes)
+func (m *Model) scrollRowsDown(scrollY, sub, rows, width int) (int, int) {
+	for rows > 0 {
+		bands := m.layoutBands(scrollY, width)
+		remaining := len(bands) - sub
+		if rows < remaining {
+			return scrollY, sub + rows
+		}
+		rows -= remaining
+		scrollY++
+		sub = 0
+		if scrollY >= m.buf.LineCount() {
+			last := m.buf.LineCount() - 1
+			return last, max(0, len(m.layoutBands(last, width))-1)
+		}
+	}
+	return scrollY, sub
+}
 
-	start, end := m.selStart, m.selEnd
-	if start > end {
-		start, end = end, start
+func (m *Model) scrollRowsUp(scrollY, sub, rows, width int) (int, int) {
+	for rows > 0 {
+		if sub > 0 {
+			dec := min(sub, rows)
+			sub -= dec
+			rows -= dec
+			continue
+		}
+		if scrollY == 0 {
+			return 0, 0
+		}
+		scrollY--
+		bands := m.layoutBands(scrollY, width)
+		sub = len(bands) - 1
+		rows--
 	}
-	if end <= lineStart || start >= lineEnd {
-		return rawLine
-	}
+	return scrollY, sub
+}
 
-	selStart := start - lineStart
-	if selStart < 0 {
-		selStart = 0
+// wrapText is kept for the legacy wrap tests.
+func wrapText(text string, width int) []string {
+	bands := render.Wrap(text, width)
+	out := make([]string, 0, len(bands))
+	for _, band := range bands {
+		out = append(out, sliceCells(text, band[0], band[1]))
 	}
-	selEnd := end - lineStart
-	if selEnd > len(runes) {
-		selEnd = len(runes)
-	}
-	if selStart >= selEnd {
-		return rawLine
-	}
+	return out
+}
 
-	var b strings.Builder
-	if selStart > 0 {
-		b.WriteString(string(runes[:selStart]))
+func sliceCells(s string, start, end int) string {
+	var sb strings.Builder
+	col := 0
+	for _, r := range s {
+		w := ansi.StringWidth(string(r))
+		if col >= start && col+w <= end {
+			sb.WriteRune(r)
+		}
+		col += w
 	}
-	b.WriteString(m.selectionStyle.Render(string(runes[selStart:selEnd])))
-	if selEnd < len(runes) {
-		b.WriteString(string(runes[selEnd:]))
-	}
-	return b.String()
+	return sb.String()
 }
 
 // --- Go-to-Line ---
 
 func (m *Model) renderGoToLine() string {
-	var lines []string
-	lines = append(lines, fmt.Sprintf("Go to line: %s", m.goToLineInput))
-	lines = append(lines, "")
-	lines = append(lines, "Enter to confirm, Esc to cancel")
-
-	content := strings.Join(lines, "\n")
+	lines := []string{
+		fmt.Sprintf("Go to line: %s", m.goToLineInput),
+		"",
+		"Enter to confirm, Esc to cancel",
+	}
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center,
-		m.paletteStyle.Render(content))
+		m.paletteStyle.Render(strings.Join(lines, "\n")))
 }
 
 // --- Search bar rendering ---
 
 func (m *Model) renderSearchBar() string {
+	width := m.viewport.Width()
+	innerWidth := max(0, width-2)
+
+	findFocused := m.mode == ModeSearch || m.searchFocus == SearchFocusFind
+	find := "Find: " + m.searchQuery
+	if findFocused {
+		find = "[" + find + "]"
+	}
+
+	text := find
 	if m.mode == ModeReplace {
-		s := fmt.Sprintf("Find: %s  Replace: %s", m.searchQuery, m.replaceQuery)
-		if len(m.searchMatches) > 0 {
-			s += fmt.Sprintf("  [%d/%d]", m.searchCurrent+1, len(m.searchMatches))
+		replace := "Replace: " + m.replaceQuery
+		if m.searchFocus == SearchFocusReplace {
+			replace = "[" + replace + "]"
 		}
-		return m.searchStyle.Render(s)
+		text = find + "  " + replace
 	}
-	s := fmt.Sprintf("Find: %s", m.searchQuery)
+
 	if len(m.searchMatches) > 0 {
-		s += fmt.Sprintf("  [%d/%d]", m.searchCurrent+1, len(m.searchMatches))
+		text += fmt.Sprintf("  [%d/%d]", m.searchCurrent+1, len(m.searchMatches))
+	} else if m.searchQuery != "" && !m.searchLiveAvailable() {
+		text += "  Enter to search"
 	}
-	return m.searchStyle.Render(s)
+
+	return m.searchStyle.Render(render.Fit(text, innerWidth))
 }
 
 // --- Status bar ---
 
+type statusField struct {
+	text     string
+	priority int
+}
+
 func (m *Model) renderStatus() string {
+	width := m.viewport.Width()
+	if width < 1 {
+		width = 1
+	}
+
 	fname := m.filename
 	if fname == "" {
 		fname = "[new]"
 	}
-	modified := ""
 	if m.modified {
-		modified = m.statusModified.Render(" ●")
+		fname += " ●"
 	}
 	lang := m.language
 	if lang == "" {
-		lang = "texto"
+		lang = "text"
 	}
-	pos := fmt.Sprintf("L:%d C:%d [%s]", m.cursor.Line+1, m.cursor.Col+1, lang)
 
-	// Show multi-cursor count
-	mcInfo := ""
+	fields := []statusField{
+		{text: fname, priority: 100},
+		{text: fmt.Sprintf("L:%d C:%d", m.cursor.Line+1, m.cursor.Col+1), priority: 90},
+		{text: lang, priority: 70},
+	}
 	if len(m.extraCursors) > 0 {
-		mcInfo = fmt.Sprintf(" %d cursors", len(m.extraCursors)+1)
+		fields = append(fields, statusField{text: fmt.Sprintf("%d cursors", len(m.extraCursors)+1), priority: 60})
+	}
+	if alive, errs, warns := m.lspStatus(); alive && (errs > 0 || warns > 0) {
+		diag := ""
+		if errs > 0 {
+			diag += fmt.Sprintf("E:%d", errs)
+		}
+		if warns > 0 {
+			if diag != "" {
+				diag += " "
+			}
+			diag += fmt.Sprintf("W:%d", warns)
+		}
+		fields = append(fields, statusField{text: diag, priority: 80})
+	}
+	flags := ""
+	if m.config.AutoSaveEnabled {
+		flags += " [AutoSave]"
+	}
+	if m.config.VimMode {
+		flags += " [VIM]"
+	}
+	flags += " [Theme:" + m.config.Theme + "]"
+	fields = append(fields, statusField{text: flags, priority: 50})
+
+	if m.errorMessage != "" {
+		fields = append(fields, statusField{text: "ERROR: " + oneLine(m.errorMessage), priority: 85})
+	} else {
+		fields = append(fields, statusField{text: "Ctrl+S Save  Ctrl+Q Quit", priority: 40})
 	}
 
-	// Show diagnostics count
-	diagInfo := ""
-	if m.lspClient != nil {
-		m.lspDiagnosticsMu.Lock()
-		errCount, warnCount := 0, 0
-		for _, diags := range m.diagnostics {
-			for _, d := range diags {
-				if d.Severity == 1 {
-					errCount++
-				} else if d.Severity == 2 {
-					warnCount++
-				}
+	joined := joinStatus(fields)
+	for ansi.StringWidth(joined) > width && len(fields) > 1 {
+		lowest := 0
+		for i := 1; i < len(fields); i++ {
+			if fields[i].priority < fields[lowest].priority {
+				lowest = i
 			}
 		}
-		m.lspDiagnosticsMu.Unlock()
+		fields = append(fields[:lowest], fields[lowest+1:]...)
+		joined = joinStatus(fields)
+	}
 
-		if errCount > 0 {
-			diagInfo += fmt.Sprintf(" E:%d", errCount)
+	barStyle := lipgloss.NewStyle().
+		Background(lipgloss.Color("236")).
+		Foreground(lipgloss.Color("252"))
+	return barStyle.Render(render.Fit(joined, width))
+}
+
+func joinStatus(fields []statusField) string {
+	parts := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if f.text != "" {
+			parts = append(parts, f.text)
 		}
-		if warnCount > 0 {
-			diagInfo += fmt.Sprintf(" W:%d", warnCount)
-		}
 	}
+	return strings.Join(parts, "  ")
+}
 
-	// Show vim mode indicator
-	vimIndicator := ""
-	if m.config.VimMode {
-		vimIndicator = " [VIM]"
-	}
-
-	// Show auto-save indicator
-	autoSaveIndicator := ""
-	if m.config.AutoSaveEnabled {
-		autoSaveIndicator = " [AutoSave]"
-	}
-
-	// Show theme
-	themeIndicator := fmt.Sprintf(" [Theme:%s]", m.config.Theme)
-
-	status := fname + modified + "  " + pos + mcInfo + diagInfo + autoSaveIndicator + vimIndicator + themeIndicator + "  Ctrl+S Save  Ctrl+Q Quit"
-
-	// Show error overlay if active
-	if m.errorMessage != "" {
-		errStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Background(lipgloss.Color("160")).Padding(0, 2)
-		return m.statusStyle.Render(status) + "\n" + errStyle.Render(" "+m.errorMessage+" ")
-	}
-
-	return m.statusStyle.Render(status)
+func oneLine(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\r", " ")
 }
 
 // --- Confirm dialog ---
 
 func (m *Model) renderConfirm() string {
-	var msg string
-	if m.confirmAction == ConfirmQuit {
+	var msg, buttons string
+	switch m.confirmAction {
+	case ConfirmOverwrite:
+		msg = "File changed on disk. Overwrite?"
+		buttons = "\n\n" + m.confirmBtnStyle.Render("[Y] Overwrite") + "  [N] Cancel"
+	case ConfirmQuit:
 		msg = "File modified! Save before quitting?"
-	} else {
+		buttons = "\n\n" + m.confirmBtnStyle.Render("[S] Save") + "  [D] Discard  [C] Cancel"
+	default:
 		msg = "File modified! Save before closing?"
+		buttons = "\n\n" + m.confirmBtnStyle.Render("[S] Save") + "  [D] Discard  [C] Cancel"
 	}
-	btns := "\n\n" + m.confirmBtnStyle.Render("[S] Save") + "  [D] Discard  [C] Cancel"
-	dialog := m.confirmStyle.Render(msg + btns)
+	dialog := m.confirmStyle.Render(msg + buttons)
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, dialog)
 }
 
@@ -340,9 +502,7 @@ func (m *Model) renderPalette() string {
 		end = len(m.paletteResults)
 	}
 
-	var items []string
-	items = append(items, m.paletteInput.Render("> "+m.paletteQuery))
-
+	items := []string{m.paletteInput.Render("> " + m.paletteQuery)}
 	if len(m.paletteQuery) == 0 {
 		items = append(items, m.paletteShortcut.Render("  Type to search commands..."))
 	}
@@ -371,14 +531,13 @@ func (m *Model) renderPalette() string {
 // --- Welcome Screen ---
 
 func (m *Model) renderWelcome() string {
-	logo := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214")).Render("  cmdit " + Version)
-	subtitle := "Text editor for humans"
-
-	var lines []string
-	lines = append(lines, logo)
-	lines = append(lines, "")
-	lines = append(lines, subtitle)
-	lines = append(lines, "")
+	logo := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214")).Render("  cmdit " + buildVersion)
+	lines := []string{
+		logo,
+		"",
+		"Text editor for humans",
+		"",
+	}
 
 	if len(m.recentFiles) > 0 {
 		lines = append(lines, lipgloss.NewStyle().Bold(true).Render("Recent files:"))
@@ -386,27 +545,32 @@ func (m *Model) renderWelcome() string {
 			if i >= 5 {
 				break
 			}
-			lines = append(lines, fmt.Sprintf("  %d. %s", i+1, f))
+			lines = append(lines, fmt.Sprintf("  %d. %s", i+1, f.Path))
 		}
 		lines = append(lines, "")
 	}
 
-	lines = append(lines, "Ctrl+O  Open file")
-	lines = append(lines, "Ctrl+P  Command palette")
-	lines = append(lines, "Ctrl+Q  Quit")
-	lines = append(lines, "")
-	lines = append(lines, "Start typing to create a new file...")
-
-	content := strings.Join(lines, "\n")
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content)
+	lines = append(lines,
+		"Enter   New file",
+		"Ctrl+O  Open file",
+		"Ctrl+P  Command palette",
+		"Ctrl+Q  Quit",
+		"",
+		"Start typing to create a new file...",
+	)
+	if m.errorMessage != "" {
+		lines = append(lines, "", "ERROR: "+oneLine(m.errorMessage))
+	}
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, strings.Join(lines, "\n"))
 }
 
 // --- File Picker ---
 
 func (m *Model) renderFilePicker() string {
-	var lines []string
-	lines = append(lines, fmt.Sprintf("Open: %s > %s", m.filePickerDir, m.filePickerQuery))
-	lines = append(lines, "")
+	lines := []string{
+		fmt.Sprintf("Open: %s > %s", m.filePickerDir, m.filePickerQuery),
+		"",
+	}
 
 	start := m.filePickerSel - 10
 	if start < 0 {
@@ -424,128 +588,47 @@ func (m *Model) renderFilePicker() string {
 		}
 		lines = append(lines, line)
 	}
-
 	if len(m.filePickerFiles) == 0 {
-		lines = append(lines, "  (diretorio vazio)")
+		lines = append(lines, "  (empty directory)")
+	}
+	if m.errorMessage != "" {
+		lines = append(lines, "", "ERROR: "+oneLine(m.errorMessage))
 	}
 
-	content := strings.Join(lines, "\n")
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center,
-		m.paletteStyle.Render(content))
+		m.paletteStyle.Render(strings.Join(lines, "\n")))
 }
 
 // --- Save As ---
 
 func (m *Model) renderSaveAs() string {
-	var lines []string
-	lines = append(lines, "Save as:")
-	lines = append(lines, "")
-	lines = append(lines, "> "+m.saveAsQuery)
-	lines = append(lines, "")
-	lines = append(lines, "Enter to confirm, Esc to cancel")
-
-	content := strings.Join(lines, "\n")
+	lines := []string{
+		"Save as:",
+		"",
+		"> " + m.saveAsQuery,
+		"",
+		"Enter to confirm, Esc to cancel",
+	}
+	if m.errorMessage != "" {
+		lines = append(lines, "", "ERROR: "+oneLine(m.errorMessage))
+	}
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center,
-		m.paletteStyle.Render(content))
+		m.paletteStyle.Render(strings.Join(lines, "\n")))
 }
 
 // --- Rename bar ---
 
 func (m *Model) renderRenameBar() string {
+	width := m.viewport.Width()
+	innerWidth := max(0, width-2)
+
 	oldName := m.filename
 	if oldName == "" {
 		oldName = "(new)"
 	}
-	if len(oldName) > 30 {
-		oldName = "..." + oldName[len(oldName)-27:]
-	}
-	s := fmt.Sprintf("Rename: %s → %s", oldName, m.renameInput)
+	text := fmt.Sprintf("Rename: %s → %s", oldName, m.renameInput)
 	if m.renameError != "" {
-		s += "  " + lipgloss.NewStyle().
-			Foreground(lipgloss.Color("203")).
-			Render("("+m.renameError+")")
+		text += "  (" + m.renameError + ")"
 	}
-	return m.searchStyle.Render(s)
-}
-
-// --- Search highlighting ---
-
-func (m *Model) applySearchHighlight(lineText string, lineNum int) string {
-	if len(m.searchMatches) == 0 {
-		return lineText
-	}
-
-	lineStart := m.buf.LineStart(lineNum)
-	if lineStart < 0 {
-		return lineText
-	}
-
-	var result strings.Builder
-	pos := 0
-	queryLen := utf8.RuneCountInString(m.searchQuery)
-
-	for i := 0; i <= len(lineText)-queryLen; i++ {
-		logicalPos := lineStart + i
-		isMatch := false
-		matchIdx := -1
-
-		for j, matchPos := range m.searchMatches {
-			if matchPos == logicalPos {
-				isMatch = true
-				matchIdx = j
-				break
-			}
-		}
-
-		if isMatch {
-			result.WriteString(lineText[pos:i])
-
-			matchText := lineText[i : i+queryLen]
-			if matchIdx == m.searchCurrent {
-				result.WriteString(m.currentMatch.Render(matchText))
-			} else {
-				result.WriteString(m.matchStyle.Render(matchText))
-			}
-			pos = i + queryLen
-			i += queryLen - 1
-		}
-	}
-	result.WriteString(lineText[pos:])
-	return result.String()
-}
-
-func (m *Model) navigateToMatch(index int) {
-	if index < 0 || index >= len(m.searchMatches) {
-		return
-	}
-	m.searchCurrent = index
-	pos := m.searchMatches[index]
-	line, col := m.buf.LineCol(pos)
-	m.cursor.SetPos(line, col)
-	m.syncGapToCursor()
-	m.viewport.EnsureVisible(line, col)
-}
-
-// wrapText wraps text at word boundaries to fit within the given width.
-func wrapText(text string, width int) []string {
-	if width <= 0 {
-		return []string{text}
-	}
-	var lines []string
-	for len(text) > width {
-		breakAt := width
-		// Try to find a word boundary (space/tab) in the second half of the line
-		for i := width - 1; i >= width/2; i-- {
-			if i < len(text) && (text[i] == ' ' || text[i] == '\t') {
-				breakAt = i + 1
-				break
-			}
-		}
-		lines = append(lines, text[:breakAt])
-		text = text[breakAt:]
-	}
-	if len(text) > 0 {
-		lines = append(lines, text)
-	}
-	return lines
+	return m.searchStyle.Render(render.Fit(text, innerWidth))
 }

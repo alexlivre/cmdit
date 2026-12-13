@@ -2,6 +2,8 @@
 package editor
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -20,13 +21,18 @@ import (
 	"github.com/alexlivre/cmdit/internal/fileio"
 	"github.com/alexlivre/cmdit/internal/highlight"
 	"github.com/alexlivre/cmdit/internal/lsp"
+	"github.com/alexlivre/cmdit/internal/render"
 	"github.com/alexlivre/cmdit/internal/renderer"
 )
 
-// Version is the current released version of cmdit, shown in the welcome
-// screen and other user-facing surfaces. Bump this together with the
-// CHANGELOG / README badge on each release.
-const Version = "v0.4.3"
+var buildVersion = "dev"
+
+// SetBuildVersion injects the version reported by the welcome screen.
+func SetBuildVersion(v string) {
+	if v != "" {
+		buildVersion = v
+	}
+}
 
 // Mode represents the current editor mode.
 type Mode int
@@ -50,7 +56,32 @@ type ConfirmAction int
 const (
 	ConfirmQuit ConfirmAction = iota
 	ConfirmCloseTab
+	ConfirmOverwrite
 )
+
+// SearchFocus selects which field of the replace bar has focus.
+type SearchFocus int
+
+const (
+	SearchFocusFind SearchFocus = iota
+	SearchFocusReplace
+)
+
+const (
+	tabDisplayWidth     = 4
+	maxRecentFiles      = 10
+	liveSearchRuneLimit = 1_000_000
+)
+
+type recentFile struct {
+	Path     string    `json:"path"`
+	OpenedAt time.Time `json:"opened_at"`
+}
+
+type recentList struct {
+	Version int          `json:"version"`
+	Files   []recentFile `json:"files"`
+}
 
 // CloseRequested returns true when the editor wants its container to close this tab.
 func (m *Model) CloseRequested() bool {
@@ -81,25 +112,33 @@ type Model struct {
 	modified  bool
 	mode      Mode
 	language  string
+	docMeta   fileio.Meta
+	savedID   int
 
 	highlighter *highlight.Highlighter
+	hlCache     map[int]hlCacheEntry
 
-	confirmAction ConfirmAction
+	confirmAction     ConfirmAction
+	pendingSavePath   string
+	confirmReturnMode Mode
 
 	// Selection (logical indices)
 	selStart  int
 	selEnd    int
-	selecting bool // true while mouse-drag selecting
+	selAnchor int
+	selecting bool
 
 	// Search state
 	searchQuery   string
 	searchMatches []int
 	searchCurrent int
 	replaceQuery  string
-	lastSearch    string
+	searchFocus   SearchFocus
+	searchIndex   []rune
+	searchDirty   bool
 
 	// Palette state
-	paletteActions []command.Action
+	registry       *command.Registry
 	paletteQuery   string
 	paletteResults []command.Action
 	paletteSel     int
@@ -112,7 +151,7 @@ type Model struct {
 	saveAsQuery     string
 
 	// Recent files
-	recentFiles []string
+	recentFiles []recentFile
 
 	// Rename state
 	renameInput string
@@ -137,12 +176,17 @@ type Model struct {
 	vimState VimState
 
 	// Auto-close
-	autoClosed map[int]bool // positions with auto-closed pairs
+	autoClosed map[int]bool
 
 	// LSP integration
 	lspClient        *lsp.Client
-	diagnostics      map[int][]lsp.Diagnostic // line → diagnostics
+	lspNeedsStart    bool
+	lspDead          bool
+	diagnostics      map[int][]lsp.Diagnostic
 	lspVersion       int
+	lspChangePending bool
+	lspTickScheduled bool
+	lspLastSent      string
 	lspDiagnosticsMu sync.Mutex
 
 	width  int
@@ -150,12 +194,11 @@ type Model struct {
 
 	// Styles
 	statusStyle      lipgloss.Style
-	statusModified   lipgloss.Style
-	statusNormal     lipgloss.Style
 	confirmStyle     lipgloss.Style
 	confirmBtnStyle  lipgloss.Style
 	lineNumStyle     lipgloss.Style
 	searchStyle      lipgloss.Style
+	searchFocusStyle lipgloss.Style
 	matchStyle       lipgloss.Style
 	currentMatch     lipgloss.Style
 	selectionStyle   lipgloss.Style
@@ -164,31 +207,38 @@ type Model struct {
 	paletteActive    lipgloss.Style
 	paletteShortcut  lipgloss.Style
 	cursorExtraStyle lipgloss.Style
-	indentGuideStyle lipgloss.Style
 }
 
 // New creates a new editor model.
 func New() *Model {
+	cfg, err := LoadConfig()
+	if err != nil {
+		logError(err, "load config")
+	}
+
 	m := &Model{
 		buf:              buffer.NewBuffer(),
 		cursor:           buffer.NewCursor(),
+		width:            80,
+		height:           24,
 		viewport:         renderer.NewViewport(80, 24),
 		undoStack:        buffer.NewUndoStack(),
 		clipboard:        clipboard.New(),
-		filename:         "",
-		modified:         false,
 		mode:             ModeWelcome,
-		language:         "",
-		highlighter:      highlight.NewHighlighter(highlight.ThemeDark),
+		highlighter:      highlight.NewHighlighter(cfg.Theme),
 		selStart:         -1,
 		selEnd:           -1,
+		selAnchor:        -1,
+		registry:         command.NewRegistry(),
+		searchFocus:      SearchFocusFind,
+		searchDirty:      true,
+		config:           cfg,
 		statusStyle:      lipgloss.NewStyle().Background(lipgloss.Color("236")).Foreground(lipgloss.Color("252")).Padding(0, 1),
-		statusModified:   lipgloss.NewStyle().Foreground(lipgloss.Color("214")),
-		statusNormal:     lipgloss.NewStyle().Foreground(lipgloss.Color("252")),
 		confirmStyle:     lipgloss.NewStyle().Background(lipgloss.Color("240")).Padding(1, 2),
 		confirmBtnStyle:  lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214")),
 		lineNumStyle:     lipgloss.NewStyle().Foreground(lipgloss.Color("243")),
 		searchStyle:      lipgloss.NewStyle().Background(lipgloss.Color("240")).Foreground(lipgloss.Color("252")).Padding(0, 1),
+		searchFocusStyle: lipgloss.NewStyle().Background(lipgloss.Color("214")).Foreground(lipgloss.Color("0")),
 		matchStyle:       lipgloss.NewStyle().Background(lipgloss.Color("58")),
 		currentMatch:     lipgloss.NewStyle().Background(lipgloss.Color("214")).Foreground(lipgloss.Color("0")),
 		selectionStyle:   lipgloss.NewStyle().Background(lipgloss.Color("240")),
@@ -197,17 +247,10 @@ func New() *Model {
 		paletteActive:    lipgloss.NewStyle().Background(lipgloss.Color("214")).Foreground(lipgloss.Color("0")).Padding(0, 1),
 		paletteShortcut:  lipgloss.NewStyle().Foreground(lipgloss.Color("243")),
 		cursorExtraStyle: lipgloss.NewStyle().Foreground(lipgloss.Color("214")),
-		indentGuideStyle: lipgloss.NewStyle().Foreground(lipgloss.Color("236")),
 	}
 	m.registerActions()
 	m.loadRecentFiles()
-
-	cfg, _ := LoadConfig()
-	m.config = cfg
-	m.highlighter.SetTheme(cfg.Theme)
-
 	m.vimState = newVimState()
-
 	return m
 }
 
@@ -218,24 +261,40 @@ func NewWithFile(path string) (*Model, error) {
 		return m, nil
 	}
 
-	b, err := fileio.Load(path)
+	doc, err := fileio.LoadDocument(path)
 	if err != nil {
-		m.filename = path
-		return m, nil
+		if errors.Is(err, fileio.ErrBinary) {
+			m.showError("Cannot open binary or invalid UTF-8 file")
+			m.mode = ModeNormal
+			return m, err
+		}
+		if os.IsNotExist(err) {
+			// A nonexistent path opens an empty buffer; saving creates it.
+			m.filename = filepath.Clean(path)
+			m.language = highlight.DetectLanguage(path)
+			m.mode = ModeNormal
+			return m, nil
+		}
+		m.showError(fmt.Sprintf("Open error: %v", err))
+		m.mode = ModeNormal
+		return m, err
 	}
 
-	m.buf = b
-	m.filename = path
+	m.buf = doc.Buffer
+	m.docMeta = doc.Meta
+	m.filename = filepath.Clean(path)
 	m.language = highlight.DetectLanguage(path)
 	m.mode = ModeNormal
-	m.startLSP()
-
+	m.modified = false
+	m.savedID = m.undoStack.CurrentID()
+	m.lspNeedsStart = true
+	m.addRecentFile(m.filename)
 	return m, nil
 }
 
 // registerActions populates the command palette actions.
 func (m *Model) registerActions() {
-	m.paletteActions = []command.Action{
+	actions := []command.Action{
 		{ID: "file.save", Label: "Save", Shortcut: "Ctrl+S"},
 		{ID: "file.save-as", Label: "Save As", Shortcut: "F3"},
 		{ID: "file.open", Label: "Open File", Shortcut: "Ctrl+O"},
@@ -248,6 +307,7 @@ func (m *Model) registerActions() {
 		{ID: "edit.select-all", Label: "Select All", Shortcut: "Ctrl+A"},
 		{ID: "search.find", Label: "Find", Shortcut: "Ctrl+F"},
 		{ID: "search.replace", Label: "Replace", Shortcut: "Ctrl+H"},
+		{ID: "search.replace-all", Label: "Replace All", Shortcut: ""},
 		{ID: "view.go-line", Label: "Go to Line", Shortcut: "Ctrl+G"},
 		{ID: "file.rename", Label: "Rename File", Shortcut: "F2"},
 		{ID: "view.toggle-auto-close", Label: "Toggle Auto-Close Brackets", Shortcut: "F4"},
@@ -257,10 +317,13 @@ func (m *Model) registerActions() {
 		{ID: "file.toggle-format-on-save", Label: "Toggle Format on Save", Shortcut: ""},
 		{ID: "file.toggle-auto-save", Label: "Toggle Auto Save", Shortcut: "F9"},
 	}
+	for _, a := range actions {
+		m.registry.Register(a)
+	}
 }
 
 func (m *Model) Init() tea.Cmd {
-	return autoSaveTick()
+	return m.StartLSPCmd()
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -269,11 +332,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.errorMessage = ""
 		return m, nil
 
-	case autoSaveMsg:
-		if m.modified && m.filename != "" && m.mode == ModeNormal && m.config.AutoSaveEnabled {
-			m.save()
-		}
-		return m, autoSaveTick()
+	case lspFlushMsg:
+		m.lspTickScheduled = false
+		m.flushLSPChange()
+		return m, nil
+
+	case lspStartedMsg:
+		m.handleLSPStarted(msg)
+		return m, nil
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -282,13 +348,40 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseMsg:
-		return m.handleMouse(msg)
+		model, cmd := m.handleMouse(msg)
+		m.finalizeUpdate()
+		return model, m.withLSPStart(cmd)
 
 	case tea.KeyMsg:
-		return m.handleKey(msg)
+		model, cmd := m.handleKey(msg)
+		m.finalizeUpdate()
+		return model, m.withLSPStart(cmd)
 	}
 
 	return m, nil
+}
+
+// finalizeUpdate restores the cursor invariants after every input event.
+func (m *Model) finalizeUpdate() {
+	m.clampCursor()
+	m.refreshExtraCursorGapPos()
+	m.syncGapToCursor()
+	m.modified = m.modifiedNow()
+	if m.errorMessage != "" && time.Since(m.errorTime) > 3*time.Second {
+		m.errorMessage = ""
+	}
+}
+
+func (m *Model) withLSPStart(cmd tea.Cmd) tea.Cmd {
+	if m.lspNeedsStart && m.filename != "" && m.config.LSPEnabled {
+		m.lspNeedsStart = false
+		cmd = tea.Batch(cmd, m.StartLSPCmd())
+	}
+	if m.lspChangePending && !m.lspTickScheduled && m.getLSPClient() != nil {
+		m.lspTickScheduled = true
+		cmd = tea.Batch(cmd, lspTickCmd())
+	}
+	return cmd
 }
 
 // --- Accessors for tab/split containers ---
@@ -299,7 +392,7 @@ func (m *Model) Modified() bool { return m.modified }
 // Filename returns the current file path.
 func (m *Model) Filename() string { return m.filename }
 
-// Mode returns the current editor mode.
+// CurrentMode returns the current editor mode.
 func (m *Model) CurrentMode() Mode { return m.mode }
 
 // Buffer returns the underlying buffer (for external access).
@@ -315,59 +408,302 @@ func (m *Model) SetFilename(name string) {
 func (m *Model) ResetMode() { m.mode = ModeNormal }
 
 // Save exports the save operation for external callers (e.g. tab container).
-// It routes through the proper save() path so errors are surfaced via the
-// status bar instead of being silently dropped and the buffer being wrongly
-// marked clean. If there is no filename it falls back to the save-as prompt.
 func (m *Model) Save() {
 	m.save()
 }
 
-// --- Helpers ---
-
-func (m *Model) insertText(text string) {
-	m.undoStack.Push(buffer.Operation{
-		Type: "delete",
-		Pos:  m.buf.GapPosition(),
-		Text: text,
-	})
-	m.buf.InsertString(text)
-	m.modified = true
-	m.sendDidChange()
+// AutoSave writes the buffer when the autosave conditions hold. External
+// changes are reported on the status bar and never overwritten.
+func (m *Model) AutoSave() {
+	if m.ShouldAutoSave() {
+		m.autoSave()
+	}
 }
 
-func (m *Model) insertTextAtAllCursors(text string) {
-	if len(m.extraCursors) == 0 {
-		m.insertText(text)
+// AddRecentFile records path in the recent-files list.
+func (m *Model) AddRecentFile(path string) {
+	m.addRecentFile(path)
+}
+
+// ShouldAutoSave reports whether an autosave tick should write this editor.
+func (m *Model) ShouldAutoSave() bool {
+	return m.modified && m.filename != "" && m.mode == ModeNormal && m.config.AutoSaveEnabled
+}
+
+// --- Editing core ---
+
+func (m *Model) modifiedNow() bool {
+	return m.undoStack.CurrentID() != m.savedID
+}
+
+func (m *Model) applyOperation(pos int, oldText, newText string) {
+	m.moveGapTo(pos)
+	for i := 0; i < len([]rune(oldText)); i++ {
+		m.buf.DeleteForward()
+	}
+	m.buf.InsertString(newText)
+}
+
+func (m *Model) pushOperation(pos int, oldText, newText, group string) {
+	op := buffer.Operation{Pos: pos, Old: oldText, New: newText}
+	if group != "" {
+		m.undoStack.PushGroup(op, group)
+	} else {
+		m.undoStack.Push(op)
+	}
+}
+
+func (m *Model) insertText(text string) {
+	if m.hasSelection() {
+		m.replaceSelection(text)
+		return
+	}
+	pos := m.cursorPos()
+	m.pushOperation(pos, "", text, "type")
+	m.applyOperation(pos, "", text)
+	m.setCursorPos(pos + len([]rune(text)))
+	m.markTextChanged()
+}
+
+func (m *Model) insertTextAtAllCursors(text string, group string) {
+	if m.hasSelection() {
+		m.replaceSelection(text)
+		return
+	}
+	primaryOld := m.cursorPos()
+	extrasOld := make([]int, len(m.extraCursors))
+	for i, c := range m.extraCursors {
+		extrasOld[i] = m.buf.Index(c.Line, c.Col)
+	}
+	positions := m.uniqueCursorPositions()
+	if len(positions) == 0 {
+		return
+	}
+	if len(positions) == 1 {
+		pos := positions[0]
+		m.pushOperation(pos, "", text, group)
+		m.applyOperation(pos, "", text)
+		m.setCursorPos(pos + len([]rune(text)))
+		m.markTextChanged()
 		return
 	}
 
-	positions := m.sortedCursorPositions()
+	inserted := len([]rune(text))
 	var ops []buffer.Operation
-	// High → low so earlier positions stay valid after inserts.
 	for i := len(positions) - 1; i >= 0; i-- {
 		pos := positions[i]
-		m.moveGapTo(pos)
-		ops = append(ops, buffer.Operation{
-			Type: "delete",
-			Pos:  pos,
-			Text: text,
-		})
-		m.buf.InsertString(text)
+		m.applyOperation(pos, "", text)
+		ops = append(ops, buffer.Operation{Pos: pos, New: text})
 	}
 	m.undoStack.PushComposite(ops)
 
-	delta := utf8.RuneCountInString(text)
-	m.cursor.Col += delta
-	for i := range m.extraCursors {
-		m.extraCursors[i].Col += delta
+	m.setPrimaryPos(m.mapInsertPosition(primaryOld, positions, inserted))
+	for i, old := range extrasOld {
+		newPos := m.mapInsertPosition(old, positions, inserted)
+		m.extraCursors[i].Line, m.extraCursors[i].Col = m.buf.LineCol(newPos)
 	}
-	m.refreshExtraCursorGapPos()
+	m.dedupeCursors()
+	m.markTextChanged()
+}
+
+func (m *Model) mapInsertPosition(pos int, positions []int, inserted int) int {
+	count := 0
+	for _, p := range positions {
+		if p <= pos {
+			count++
+		}
+	}
+	return pos + inserted*count
+}
+
+func (m *Model) deleteSelection() {
+	if !m.hasSelection() {
+		return
+	}
+	start, end := m.normalizedSelection()
+	oldText := m.textRange(start, end)
+	m.pushOperation(start, oldText, "", "")
+	m.applyOperation(start, oldText, "")
+	m.clearSelection()
+	m.setCursorPos(start)
+	m.markTextChanged()
+}
+
+func (m *Model) replaceSelection(text string) {
+	if !m.hasSelection() {
+		m.insertTextAtAllCursors(text, "")
+		return
+	}
+	start, end := m.normalizedSelection()
+	oldText := m.textRange(start, end)
+	m.pushOperation(start, oldText, text, "")
+	m.applyOperation(start, oldText, text)
+	m.clearSelection()
+	m.setCursorPos(start + len([]rune(text)))
+	m.markTextChanged()
+}
+
+func (m *Model) backspaceAtAllCursors() {
+	if m.hasSelection() {
+		m.deleteSelection()
+		return
+	}
+	primaryOld := m.cursorPos()
+	extrasOld := make([]int, len(m.extraCursors))
+	for i, c := range m.extraCursors {
+		extrasOld[i] = m.buf.Index(c.Line, c.Col)
+	}
+	positions := m.uniqueCursorPositions()
+
+	var ops []buffer.Operation
+	var editPositions []int
+	for i := len(positions) - 1; i >= 0; i-- {
+		p := positions[i]
+		if p == 0 {
+			continue
+		}
+		pos := p - 1
+		oldText := string(m.buf.RuneAt(pos))
+		m.applyOperation(pos, oldText, "")
+		ops = append(ops, buffer.Operation{Pos: pos, Old: oldText})
+		editPositions = append(editPositions, pos)
+	}
+	if len(ops) == 0 {
+		return
+	}
+	if len(ops) == 1 {
+		m.undoStack.PushGroup(ops[0], "backspace")
+	} else {
+		m.undoStack.PushComposite(ops)
+	}
+
+	m.setPrimaryPos(m.mapDeletePosition(primaryOld, editPositions))
+	for i, old := range extrasOld {
+		newPos := m.mapDeletePosition(old, editPositions)
+		m.extraCursors[i].Line, m.extraCursors[i].Col = m.buf.LineCol(newPos)
+	}
+	m.dedupeCursors()
+	m.markTextChanged()
+}
+
+func (m *Model) deleteForwardAtAllCursors() {
+	if m.hasSelection() {
+		m.deleteSelection()
+		return
+	}
+	primaryOld := m.cursorPos()
+	extrasOld := make([]int, len(m.extraCursors))
+	for i, c := range m.extraCursors {
+		extrasOld[i] = m.buf.Index(c.Line, c.Col)
+	}
+	positions := m.uniqueCursorPositions()
+
+	var ops []buffer.Operation
+	var editPositions []int
+	for i := len(positions) - 1; i >= 0; i-- {
+		p := positions[i]
+		if p >= m.buf.Len() {
+			continue
+		}
+		oldText := string(m.buf.RuneAt(p))
+		m.applyOperation(p, oldText, "")
+		ops = append(ops, buffer.Operation{Pos: p, Old: oldText})
+		editPositions = append(editPositions, p)
+	}
+	if len(ops) == 0 {
+		return
+	}
+	if len(ops) == 1 {
+		m.undoStack.PushGroup(ops[0], "delete")
+	} else {
+		m.undoStack.PushComposite(ops)
+	}
+
+	m.setPrimaryPos(m.mapDeletePosition(primaryOld, editPositions))
+	for i, old := range extrasOld {
+		newPos := m.mapDeletePosition(old, editPositions)
+		m.extraCursors[i].Line, m.extraCursors[i].Col = m.buf.LineCol(newPos)
+	}
+	m.dedupeCursors()
+	m.markTextChanged()
+}
+
+// mapDeletePosition maps a cursor position through deletions at editPositions.
+func (m *Model) mapDeletePosition(pos int, editPositions []int) int {
+	shift := 0
+	for _, p := range editPositions {
+		if p < pos {
+			shift++
+		}
+	}
+	return pos - shift
+}
+
+func (m *Model) joinWithPreviousLine() {
+	m.backspaceAtAllCursors()
+}
+
+func (m *Model) joinWithNextLine() {
+	m.deleteForwardAtAllCursors()
+}
+
+func (m *Model) markTextChanged() {
+	m.invalidateSearchIndex()
+	m.modified = m.modifiedNow()
+	m.sendDidChange()
+}
+
+func (m *Model) undo() {
+	ops, ok := m.undoStack.Undo()
+	if !ok {
+		return
+	}
+	minPos := m.buf.Len()
+	for _, op := range ops {
+		m.applyOperation(op.Pos, op.New, op.Old)
+		if op.Pos < minPos {
+			minPos = op.Pos
+		}
+	}
+	m.clearSelection()
+	m.clearExtraCursors()
+	m.setCursorPos(minPos)
 	m.syncGapToCursor()
-	m.modified = true
+	m.afterHistoryChange()
+}
+
+func (m *Model) redo() {
+	ops, ok := m.undoStack.Redo()
+	if !ok {
+		return
+	}
+	minPos := m.buf.Len()
+	for _, op := range ops {
+		m.applyOperation(op.Pos, op.Old, op.New)
+		if op.Pos < minPos {
+			minPos = op.Pos
+		}
+	}
+	m.clearSelection()
+	m.clearExtraCursors()
+	m.setCursorPos(minPos)
+	m.syncGapToCursor()
+	m.afterHistoryChange()
+}
+
+func (m *Model) afterHistoryChange() {
+	m.invalidateSearchIndex()
+	m.modified = m.modifiedNow()
 	m.sendDidChange()
 }
 
 func (m *Model) moveGapTo(pos int) {
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > m.buf.Len() {
+		pos = m.buf.Len()
+	}
 	current := m.buf.GapPosition()
 	if pos > current {
 		for i := current; i < pos; i++ {
@@ -381,24 +717,34 @@ func (m *Model) moveGapTo(pos int) {
 }
 
 func (m *Model) syncGapToCursor() {
-	targetIndex := m.buf.LineStart(m.cursor.Line) + m.cursor.Col
-	m.moveGapTo(targetIndex)
+	m.moveGapTo(m.buf.Index(m.cursor.Line, m.cursor.Col))
+}
+
+func (m *Model) cursorPos() int {
+	return m.buf.Index(m.cursor.Line, m.cursor.Col)
+}
+
+func (m *Model) setCursorPos(pos int) {
+	pos = max(0, min(pos, m.buf.Len()))
+	m.cursor.Line, m.cursor.Col = m.buf.LineCol(pos)
+}
+
+func (m *Model) setPrimaryPos(pos int) {
+	m.setCursorPos(pos)
 }
 
 func (m *Model) clampCursor() {
-	maxLine := m.buf.LineCount() - 1
-	if m.cursor.Line > maxLine {
-		m.cursor.Line = maxLine
-	}
 	if m.cursor.Line < 0 {
 		m.cursor.Line = 0
+	}
+	if m.cursor.Line >= m.buf.LineCount() {
+		m.cursor.Line = m.buf.LineCount() - 1
 	}
 	m.clampCursorCol()
 }
 
 func (m *Model) clampCursorCol() {
-	lineText := m.currentLineText()
-	maxCol := utf8.RuneCountInString(lineText)
+	maxCol := len([]rune(m.currentLineText()))
 	if m.cursor.Col > maxCol {
 		m.cursor.Col = maxCol
 	}
@@ -408,29 +754,36 @@ func (m *Model) clampCursorCol() {
 }
 
 func (m *Model) currentLineText() string {
-	return m.lineText(m.cursor.Line)
+	return m.buf.Line(m.cursor.Line)
 }
 
 func (m *Model) lineText(line int) string {
-	lines := m.buf.Lines()
-	if line < 0 || line >= len(lines) {
+	if line < 0 || line >= m.buf.LineCount() {
 		return ""
 	}
-	return lines[line]
+	return m.buf.Line(line)
 }
 
 func (m *Model) lineNumberWidth() int {
 	count := m.buf.LineCount()
-	if count < 10 {
+	switch {
+	case count < 10:
 		return 2
-	}
-	if count < 100 {
+	case count < 100:
 		return 3
-	}
-	if count < 1000 {
+	case count < 1000:
 		return 4
+	default:
+		return 5
 	}
-	return 5
+}
+
+func (m *Model) textRange(start, end int) string {
+	var sb strings.Builder
+	for i := start; i < end; i++ {
+		sb.WriteRune(m.buf.RuneAt(i))
+	}
+	return sb.String()
 }
 
 // --- Cursor movement ---
@@ -440,7 +793,7 @@ func (m *Model) moveCursorUp() {
 		m.cursor.Line--
 		m.clampCursorCol()
 		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.ensureCursorVisible()
 	}
 }
 
@@ -449,7 +802,7 @@ func (m *Model) moveCursorDown() {
 		m.cursor.Line++
 		m.clampCursorCol()
 		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.ensureCursorVisible()
 	}
 }
 
@@ -458,35 +811,33 @@ func (m *Model) moveCursorLeft() {
 		m.cursor.Col--
 	} else if m.cursor.Line > 0 {
 		m.cursor.Line--
-		prevLineText := m.lineText(m.cursor.Line)
-		m.cursor.Col = utf8.RuneCountInString(prevLineText)
+		m.cursor.Col = len([]rune(m.lineText(m.cursor.Line)))
 	}
 	m.syncGapToCursor()
-	m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+	m.ensureCursorVisible()
 }
 
 func (m *Model) moveCursorRight() {
-	lineText := m.currentLineText()
-	if m.cursor.Col < utf8.RuneCountInString(lineText) {
+	lineLen := len([]rune(m.currentLineText()))
+	if m.cursor.Col < lineLen {
 		m.cursor.Col++
 	} else if m.cursor.Line < m.buf.LineCount()-1 {
 		m.cursor.Line++
 		m.cursor.Col = 0
 	}
 	m.syncGapToCursor()
-	m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+	m.ensureCursorVisible()
 }
 
 func (m *Model) moveCursorWordLeft() {
-	lineText := m.currentLineText()
-	runes := []rune(lineText)
+	runes := []rune(m.currentLineText())
 	if m.cursor.Col == 0 {
 		if m.cursor.Line > 0 {
 			m.cursor.Line--
-			prevLineText := m.lineText(m.cursor.Line)
-			m.cursor.Col = utf8.RuneCountInString(prevLineText)
+			m.cursor.Col = len([]rune(m.lineText(m.cursor.Line)))
 		}
 		m.syncGapToCursor()
+		m.ensureCursorVisible()
 		return
 	}
 	for m.cursor.Col > 0 && isSpace(runes[m.cursor.Col-1]) {
@@ -496,17 +847,18 @@ func (m *Model) moveCursorWordLeft() {
 		m.cursor.Col--
 	}
 	m.syncGapToCursor()
+	m.ensureCursorVisible()
 }
 
 func (m *Model) moveCursorWordRight() {
-	lineText := m.currentLineText()
-	runes := []rune(lineText)
+	runes := []rune(m.currentLineText())
 	if m.cursor.Col >= len(runes) {
 		if m.cursor.Line < m.buf.LineCount()-1 {
 			m.cursor.Line++
 			m.cursor.Col = 0
 		}
 		m.syncGapToCursor()
+		m.ensureCursorVisible()
 		return
 	}
 	for m.cursor.Col < len(runes) && !isSpace(runes[m.cursor.Col]) {
@@ -516,66 +868,204 @@ func (m *Model) moveCursorWordRight() {
 		m.cursor.Col++
 	}
 	m.syncGapToCursor()
+	m.ensureCursorVisible()
+}
+
+func (m *Model) displayCursorCol() int {
+	return render.DisplayCell(m.currentLineText(), m.cursor.Col, tabDisplayWidth)
+}
+
+func (m *Model) pageUp() {
+	page := max(1, m.viewport.Height())
+	m.viewport.ScrollUp(page)
+	m.cursor.Line -= page
+	if m.cursor.Line < 0 {
+		m.cursor.Line = 0
+	}
+	m.clampCursor()
+	m.syncGapToCursor()
+	m.ensureCursorVisible()
+}
+
+func (m *Model) pageDown() {
+	page := max(1, m.viewport.Height())
+	m.viewport.ScrollDown(page)
+	m.cursor.Line += page
+	m.clampCursor()
+	m.syncGapToCursor()
+	m.ensureCursorVisible()
 }
 
 func isSpace(r rune) bool {
 	return r == ' ' || r == '\t'
 }
 
-// --- Auto-save ---
+// --- Selection ---
 
-type autoSaveMsg struct{}
-
-func autoSaveTick() tea.Cmd {
-	return tea.Tick(30*time.Second, func(t time.Time) tea.Msg {
-		return autoSaveMsg{}
-	})
+func (m *Model) hasSelection() bool {
+	return m.selStart >= 0 && m.selEnd >= 0 && m.selStart != m.selEnd
 }
 
-// --- Recent Files ---
+func (m *Model) normalizedSelection() (int, int) {
+	start, end := m.selStart, m.selEnd
+	if start > end {
+		start, end = end, start
+	}
+	return start, end
+}
+
+func (m *Model) getSelectedText() string {
+	if !m.hasSelection() {
+		return ""
+	}
+	start, end := m.normalizedSelection()
+	return m.textRange(start, end)
+}
+
+func (m *Model) clearSelection() {
+	m.selStart = -1
+	m.selEnd = -1
+	m.selAnchor = -1
+	m.selecting = false
+}
+
+func (m *Model) startSelection() {
+	if m.selAnchor < 0 {
+		m.selAnchor = m.cursorPos()
+	}
+	if len(m.extraCursors) > 0 {
+		m.clearExtraCursors()
+	}
+}
+
+func (m *Model) updateSelection() {
+	if m.selAnchor < 0 {
+		m.selAnchor = m.cursorPos()
+	}
+	pos := m.cursorPos()
+	start, end := m.selAnchor, pos
+	if start > end {
+		start, end = end, start
+	}
+	m.selStart = start
+	m.selEnd = end
+}
+
+// --- Recent files ---
 
 func (m *Model) addRecentFile(path string) {
+	if path == "" {
+		return
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = filepath.Clean(path)
+	}
 	for i, f := range m.recentFiles {
-		if f == path {
+		if f.Path == abs {
 			m.recentFiles = append(m.recentFiles[:i], m.recentFiles[i+1:]...)
 			break
 		}
 	}
-	m.recentFiles = append([]string{path}, m.recentFiles...)
-	if len(m.recentFiles) > 10 {
-		m.recentFiles = m.recentFiles[:10]
+	m.recentFiles = append([]recentFile{{Path: abs, OpenedAt: time.Now()}}, m.recentFiles...)
+	if len(m.recentFiles) > maxRecentFiles {
+		m.recentFiles = m.recentFiles[:maxRecentFiles]
 	}
 }
 
 func (m *Model) loadRecentFiles() {
-	home, err := os.UserHomeDir()
+	path, err := recentPath()
 	if err != nil {
 		return
 	}
-	path := filepath.Join(home, ".cmdit", "recent.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
-	m.recentFiles = strings.Split(strings.TrimSpace(string(data)), "\n")
+
+	trimmed := strings.TrimSpace(string(data))
+	if strings.HasPrefix(trimmed, "{") {
+		var list recentList
+		if err := json.Unmarshal(data, &list); err != nil {
+			// Invalid JSON is ignored; the editor starts with an empty list.
+			return
+		}
+		for _, f := range list.Files {
+			if strings.TrimSpace(f.Path) == "" {
+				continue
+			}
+			m.recentFiles = append(m.recentFiles, f)
+			if len(m.recentFiles) >= maxRecentFiles {
+				break
+			}
+		}
+		return
+	}
+
+	// Legacy newline-separated format.
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(line); err == nil {
+			line = abs
+		}
+		m.recentFiles = append(m.recentFiles, recentFile{Path: line, OpenedAt: time.Now()})
+		if len(m.recentFiles) >= maxRecentFiles {
+			break
+		}
+	}
 }
 
 func (m *Model) SaveRecentFiles() {
 	if len(m.recentFiles) == 0 {
 		return
 	}
-	home, err := os.UserHomeDir()
+	path, err := recentPath()
 	if err != nil {
 		return
 	}
-	dir := filepath.Join(home, ".cmdit")
-	os.MkdirAll(dir, 0700)
-	path := filepath.Join(dir, "recent.json")
-	os.WriteFile(path, []byte(strings.Join(m.recentFiles, "\n")), 0600)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return
+	}
+	_ = os.Chmod(dir, 0700)
+	list := recentList{Version: 1, Files: m.recentFiles}
+	data, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".recent-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	_ = tmp.Chmod(0600)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+	}
 }
 
 func (m *Model) saveRecentFiles() {
 	m.SaveRecentFiles()
+}
+
+func recentPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".cmdit", "recent.json"), nil
 }
 
 // validateFileName checks for invalid characters in a file name.
@@ -591,61 +1081,66 @@ func validateFileName(name string) error {
 
 // --- Multi-cursor helpers ---
 
-// cursorGapPos returns the logical gap index for a (line, col) position.
 func (m *Model) cursorGapPos(line, col int) int {
-	return m.buf.LineStart(line) + col
+	return m.buf.Index(line, col)
 }
 
-// refreshExtraCursorGapPos recomputes GapPos for every extra cursor from Line/Col.
 func (m *Model) refreshExtraCursorGapPos() {
 	for i := range m.extraCursors {
 		m.extraCursors[i].GapPos = m.cursorGapPos(m.extraCursors[i].Line, m.extraCursors[i].Col)
 	}
 }
 
-// sortedCursorPositions returns primary + extra gap positions sorted ascending.
-func (m *Model) sortedCursorPositions() []int {
+func (m *Model) uniqueCursorPositions() []int {
 	m.refreshExtraCursorGapPos()
+	seen := map[int]bool{}
 	positions := make([]int, 0, len(m.extraCursors)+1)
-	positions = append(positions, m.cursorGapPos(m.cursor.Line, m.cursor.Col))
+	add := func(p int) {
+		if !seen[p] {
+			seen[p] = true
+			positions = append(positions, p)
+		}
+	}
+	add(m.cursorPos())
 	for _, c := range m.extraCursors {
-		positions = append(positions, c.GapPos)
+		add(c.GapPos)
 	}
 	sort.Ints(positions)
 	return positions
 }
 
-// allCursors returns all active cursors (primary + extras) sorted by GapPos ascending.
+func (m *Model) sortedCursorPositions() []int {
+	return m.uniqueCursorPositions()
+}
+
 func (m *Model) allCursors() []EditorCursor {
 	m.refreshExtraCursorGapPos()
-	primary := EditorCursor{
-		Line:   m.cursor.Line,
-		Col:    m.cursor.Col,
-		GapPos: m.cursorGapPos(m.cursor.Line, m.cursor.Col),
-	}
 	all := make([]EditorCursor, 0, len(m.extraCursors)+1)
-	all = append(all, primary)
+	all = append(all, EditorCursor{Line: m.cursor.Line, Col: m.cursor.Col, GapPos: m.cursorPos()})
 	all = append(all, m.extraCursors...)
-	sort.Slice(all, func(i, j int) bool {
-		return all[i].GapPos < all[j].GapPos
-	})
+	sort.Slice(all, func(i, j int) bool { return all[i].GapPos < all[j].GapPos })
 	return all
 }
 
-// wordAtCursor returns the word under the primary cursor.
+func (m *Model) dedupeCursors() {
+	primary := m.cursorPos()
+	var kept []EditorCursor
+	seen := map[int]bool{primary: true}
+	for _, c := range m.extraCursors {
+		pos := m.buf.Index(c.Line, c.Col)
+		if seen[pos] {
+			continue
+		}
+		seen[pos] = true
+		c.GapPos = pos
+		kept = append(kept, c)
+	}
+	m.extraCursors = kept
+}
+
 func (m *Model) wordAtCursor() string {
-	line := m.currentLineText()
-	if len(line) == 0 {
-		return ""
-	}
-
-	// Operate in rune-space so multibyte sequences are not split.
-	runes := []rune(line)
-	col := m.cursor.Col
-	if col > len(runes) {
-		col = len(runes)
-	}
-
+	runes := []rune(m.currentLineText())
+	col := min(m.cursor.Col, len(runes))
 	start := col
 	for start > 0 && isWordChar(runes[start-1]) {
 		start--
@@ -654,7 +1149,6 @@ func (m *Model) wordAtCursor() string {
 	for end < len(runes) && isWordChar(runes[end]) {
 		end++
 	}
-
 	if start == end {
 		return ""
 	}
@@ -665,8 +1159,6 @@ func isWordChar(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_'
 }
 
-// indexOfRunes finds needle in haystack starting at start (rune indices).
-// Returns -1 if not found.
 func indexOfRunes(haystack, needle []rune, start int) int {
 	if len(needle) == 0 || start < 0 || start > len(haystack) {
 		return -1
@@ -687,23 +1179,16 @@ func indexOfRunes(haystack, needle []rune, start int) int {
 	return -1
 }
 
-// addNextOccurrence finds the next occurrence of the word at cursor and adds it.
 func (m *Model) addNextOccurrence() {
 	word := m.wordAtCursor()
 	if word == "" {
 		return
 	}
-
 	m.refreshExtraCursorGapPos()
-	existing := make(map[int]bool)
-	primaryPos := m.cursorGapPos(m.cursor.Line, m.cursor.Col)
-	existing[primaryPos] = true
+	existing := map[int]bool{m.cursorPos(): true}
+	lastPos := m.cursorPos()
 	for _, c := range m.extraCursors {
 		existing[c.GapPos] = true
-	}
-
-	lastPos := primaryPos
-	for _, c := range m.extraCursors {
 		if c.GapPos > lastPos {
 			lastPos = c.GapPos
 		}
@@ -714,28 +1199,17 @@ func (m *Model) addNextOccurrence() {
 	if lastPos+1 >= len(content) {
 		return
 	}
-	searchStart := lastPos + 1
-
-	idx := indexOfRunes(content, needle, searchStart)
+	idx := indexOfRunes(content, needle, lastPos+1)
 	if idx < 0 {
 		idx = indexOfRunes(content, needle, 0)
 	}
-	if idx < 0 || idx >= len(content) {
+	if idx < 0 || existing[idx] {
 		return
 	}
-	if existing[idx] {
-		return
-	}
-
 	line, col := m.buf.LineCol(idx)
-	m.extraCursors = append(m.extraCursors, EditorCursor{
-		Line:   line,
-		Col:    col,
-		GapPos: idx,
-	})
+	m.extraCursors = append(m.extraCursors, EditorCursor{Line: line, Col: col, GapPos: idx})
 }
 
-// clearExtraCursors removes all extra cursors.
 func (m *Model) clearExtraCursors() {
 	m.extraCursors = nil
 }

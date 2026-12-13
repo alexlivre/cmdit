@@ -4,30 +4,26 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/alexlivre/cmdit/internal/buffer"
-	"github.com/alexlivre/cmdit/internal/command"
 	"github.com/alexlivre/cmdit/internal/fileio"
 	"github.com/alexlivre/cmdit/internal/highlight"
+	"github.com/alexlivre/cmdit/internal/render"
 )
 
 // --- Main key handler ---
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	// Vim mode: intercept ALL keys when vim mode is on
+	// Vim mode: intercept ALL keys when vim mode is on.
 	if m.config.VimMode {
-		// In insert mode, handle Esc specially; pass rest to normal flow
 		if m.vimState.Mode == VimInsert {
 			switch msg.String() {
 			case "esc":
 				m.vimState.Mode = VimNormal
-				// Vim: leaving insert mode moves the cursor one column left
-				// (where the last typed rune sits), unless already at col 0.
 				if m.cursor.Col > 0 {
 					m.cursor.Col--
 					m.syncGapToCursor()
@@ -35,54 +31,51 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			// Fall through to normal key handling for insert mode typing.
-			// Vim dispatch is skipped to avoid double-handling.
 		} else {
-			// Normal / Visual / Command: dispatch to vim handler
 			return m, m.dispatchVimKey(msg)
 		}
 	}
 
-	// Custom keybindings: check config overrides BEFORE normal dispatch
+	// Custom keybindings: only modifier combinations or F1-F12 may override.
 	if len(m.config.Keybindings) > 0 {
 		keyStr := msg.String()
 		if actionID, ok := m.config.Keybindings[keyStr]; ok {
-			m.executeAction(actionID)
-			return m, nil
+			if isAllowedKeybinding(keyStr) {
+				m.undoStack.BreakGroup()
+				m.executeAction(actionID)
+				return m, nil
+			}
+			logError(fmt.Errorf("ignored unsafe keybinding %q", keyStr), "keybindings")
 		}
 	}
 
-	if m.mode == ModeWelcome {
+	switch m.mode {
+	case ModeWelcome:
 		return m.handleWelcomeKey(msg)
-	}
-	if m.mode == ModePalette {
+	case ModePalette:
 		return m.handlePaletteKey(msg)
-	}
-	if m.mode == ModeFilePicker {
+	case ModeFilePicker:
 		return m.handleFilePickerKey(msg)
-	}
-	if m.mode == ModeSaveAs {
+	case ModeSaveAs:
 		return m.handleSaveAsKey(msg)
-	}
-	if m.mode == ModeRename {
+	case ModeRename:
 		return m.handleRenameKey(msg)
-	}
-	if m.mode == ModeGoToLine {
+	case ModeGoToLine:
 		return m.handleGoToLineKey(msg)
-	}
-	if m.mode == ModeSearch || m.mode == ModeReplace {
+	case ModeSearch, ModeReplace:
 		return m.handleSearchKey(msg)
-	}
-	if m.mode == ModeConfirm {
+	case ModeConfirm:
 		return m.handleConfirmKey(msg)
 	}
 
-	// Normal mode key dispatch
 	switch msg.String() {
 	case "ctrl+p":
+		m.undoStack.BreakGroup()
 		m.enterPalette()
 		return m, nil
 
 	case "ctrl+o":
+		m.undoStack.BreakGroup()
 		m.enterFilePicker()
 		return m, nil
 
@@ -94,33 +87,26 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "f4":
-		if m.mode == ModeNormal {
-			m.executeAction("view.toggle-auto-close")
-		}
+		m.executeAction("view.toggle-auto-close")
 		return m, nil
-
 	case "f5":
-		if m.mode == ModeNormal {
-			m.executeAction("view.toggle-vim-mode")
-		}
+		m.executeAction("view.toggle-vim-mode")
 		return m, nil
-
 	case "f6":
-		if m.mode == ModeNormal {
-			m.executeAction("view.next-theme")
-		}
+		m.executeAction("view.next-theme")
 		return m, nil
-
 	case "f9":
-		if m.mode == ModeNormal {
-			m.executeAction("file.toggle-auto-save")
-		}
+		m.executeAction("file.toggle-auto-save")
+		return m, nil
+	case "alt+z":
+		m.executeAction("view.toggle-word-wrap")
 		return m, nil
 
 	case "ctrl+q":
 		if m.modified {
 			m.mode = ModeConfirm
 			m.confirmAction = ConfirmQuit
+			m.confirmReturnMode = ModeNormal
 			return m, nil
 		}
 		return m, tea.Quit
@@ -129,7 +115,6 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.save()
 		return m, nil
 
-	// Undo/Redo
 	case "ctrl+z":
 		m.undo()
 		return m, nil
@@ -137,49 +122,52 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.redo()
 		return m, nil
 
-	// Clipboard
 	case "ctrl+c":
+		m.undoStack.BreakGroup()
 		m.copy()
 		return m, nil
 	case "ctrl+x":
+		m.undoStack.BreakGroup()
 		m.cut()
 		return m, nil
 	case "ctrl+v":
+		m.undoStack.BreakGroup()
 		m.paste()
 		return m, nil
 
-	// Select all
 	case "ctrl+a":
+		m.undoStack.BreakGroup()
+		m.selAnchor = 0
 		m.selStart = 0
 		m.selEnd = m.buf.Len()
 		return m, nil
 
-	// Search/Replace
 	case "ctrl+f":
+		m.undoStack.BreakGroup()
 		m.mode = ModeSearch
 		m.searchQuery = ""
 		m.searchMatches = nil
-		m.searchCurrent = 0
+		m.searchFocus = SearchFocusFind
 		return m, nil
 
 	case "ctrl+h":
+		m.undoStack.BreakGroup()
 		m.mode = ModeReplace
 		m.searchQuery = ""
 		m.replaceQuery = ""
 		m.searchMatches = nil
-		m.searchCurrent = 0
+		m.searchFocus = SearchFocusFind
 		return m, nil
 
 	case "ctrl+g":
 		m.enterGoToLine()
 		return m, nil
 
-	// Multi-cursor
 	case "ctrl+d":
+		m.undoStack.BreakGroup()
 		m.addNextOccurrence()
 		return m, nil
 
-	// Escape - clear multi-cursors, then selection
 	case "esc":
 		if len(m.extraCursors) > 0 {
 			m.clearExtraCursors()
@@ -189,269 +177,158 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "backspace":
-		return m.handleBackspace()
+		m.backspaceAtAllCursors()
+		return m, nil
 
 	case "delete":
-		return m.handleDelete()
+		m.deleteForwardAtAllCursors()
+		return m, nil
 
 	case "enter":
-		m.clearSelection()
-		m.insertTextAtAllCursors("\n")
-		// Reset cursor position
-		m.cursor.Line++
-		m.cursor.Col = 0
-		// Update extra cursors
-		for i := range m.extraCursors {
-			m.extraCursors[i].Line++
-			m.extraCursors[i].Col = 0
-		}
-		m.refreshExtraCursorGapPos()
-		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.insertTextAtAllCursors("\n", "")
 		return m, nil
 
 	case "tab":
-		m.clearSelection()
-		// insertTextAtAllCursors already advances Col by the inserted width.
-		m.insertTextAtAllCursors("    ")
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.insertTextAtAllCursors("    ", "")
 		return m, nil
 
-	// Navigation
 	case "up":
-		m.clearSelection()
+		m.finishSelectionMove()
 		m.moveCursorUp()
 		return m, nil
 	case "down":
-		m.clearSelection()
+		m.finishSelectionMove()
 		m.moveCursorDown()
 		return m, nil
 	case "left":
-		m.clearSelection()
+		m.finishSelectionMove()
 		m.moveCursorLeft()
 		return m, nil
 	case "right":
-		m.clearSelection()
+		m.finishSelectionMove()
 		m.moveCursorRight()
 		return m, nil
+
+	case "shift+up":
+		m.beginShiftSelection()
+		m.moveCursorUp()
+		m.updateSelection()
+		return m, nil
+	case "shift+down":
+		m.beginShiftSelection()
+		m.moveCursorDown()
+		m.updateSelection()
+		return m, nil
+	case "shift+left":
+		m.beginShiftSelection()
+		m.moveCursorLeft()
+		m.updateSelection()
+		return m, nil
+	case "shift+right":
+		m.beginShiftSelection()
+		m.moveCursorRight()
+		m.updateSelection()
+		return m, nil
+
 	case "home":
-		m.clearSelection()
+		m.finishSelectionMove()
 		m.cursor.Col = 0
 		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.ensureCursorVisible()
 		return m, nil
 	case "end":
-		m.clearSelection()
-		lineText := m.currentLineText()
-		m.cursor.Col = utf8.RuneCountInString(lineText)
+		m.finishSelectionMove()
+		m.cursor.Col = len([]rune(m.currentLineText()))
 		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.ensureCursorVisible()
 		return m, nil
+	case "shift+home":
+		m.beginShiftSelection()
+		m.cursor.Col = 0
+		m.syncGapToCursor()
+		m.updateSelection()
+		return m, nil
+	case "shift+end":
+		m.beginShiftSelection()
+		m.cursor.Col = len([]rune(m.currentLineText()))
+		m.syncGapToCursor()
+		m.updateSelection()
+		return m, nil
+
 	case "ctrl+home":
-		m.clearSelection()
+		m.finishSelectionMove()
 		m.cursor.SetPos(0, 0)
 		m.syncGapToCursor()
-		m.viewport.EnsureVisible(0, 0)
+		m.ensureCursorVisible()
 		return m, nil
 	case "ctrl+end":
-		m.clearSelection()
+		m.finishSelectionMove()
 		lastLine := m.buf.LineCount() - 1
-		lastLineText := m.lineText(lastLine)
-		m.cursor.SetPos(lastLine, utf8.RuneCountInString(lastLineText))
+		m.cursor.SetPos(lastLine, len([]rune(m.lineText(lastLine))))
 		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.ensureCursorVisible()
 		return m, nil
 	case "ctrl+left":
-		m.clearSelection()
+		m.finishSelectionMove()
 		m.moveCursorWordLeft()
 		return m, nil
 	case "ctrl+right":
-		m.clearSelection()
+		m.finishSelectionMove()
 		m.moveCursorWordRight()
 		return m, nil
 
 	case "pgup", "pageup":
-		m.clearSelection()
-		page := m.viewport.Height()
-		if page < 1 {
-			page = 1
-		}
-		m.viewport.ScrollUp(page)
-		m.cursor.Line -= page
-		if m.cursor.Line < 0 {
-			m.cursor.Line = 0
-		}
-		m.clampCursor()
-		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.finishSelectionMove()
+		m.pageUp()
 		return m, nil
 
 	case "pgdown", "pagedown":
-		m.clearSelection()
-		page := m.viewport.Height()
-		if page < 1 {
-			page = 1
-		}
-		m.viewport.ScrollDown(page)
-		m.cursor.Line += page
-		m.clampCursor()
-		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
-		return m, nil
-
-	case "alt+z":
-		if m.mode == ModeNormal {
-			m.executeAction("view.toggle-word-wrap")
-		}
+		m.finishSelectionMove()
+		m.pageDown()
 		return m, nil
 
 	default:
 		if len(msg.Runes) > 0 && msg.Runes[0] >= 32 {
-			m.clearSelection()
-			ch := msg.Runes[0]
-
-			// Auto-close brackets/quotes (before normal insert)
-			if m.config.AutoCloseEnabled {
-				if m.handleSmartSkip(ch) {
-					return m, nil
-				}
-				if _, ok := shouldAutoClose(ch); ok {
-					return m.handleAutoClose(ch)
-				}
-			}
-
-			// Normal insert
-			text := string(msg.Runes)
-			m.insertTextAtAllCursors(text)
-			if len(m.extraCursors) == 0 {
-				// Advance the primary cursor through inserted runes.
-				for _, r := range text {
-					if r == '\n' {
-						m.cursor.Line++
-						m.cursor.Col = 0
-					} else {
-						m.cursor.Col++
-					}
-				}
-			}
-			m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+			m.handleRune(msg.Runes)
 		}
 		return m, nil
 	}
 }
 
-func (m *Model) handleBackspace() (tea.Model, tea.Cmd) {
+func (m *Model) finishSelectionMove() {
+	m.undoStack.BreakGroup()
 	m.clearSelection()
-	if m.buf.GapPosition() == 0 && len(m.extraCursors) == 0 {
-		return m, nil
-	}
-
-	if len(m.extraCursors) > 0 {
-		positions := m.sortedCursorPositions()
-		primaryPos := m.cursorGapPos(m.cursor.Line, m.cursor.Col)
-		var ops []buffer.Operation
-		primaryDeleted := false
-
-		// High → low so lower positions stay valid.
-		for i := len(positions) - 1; i >= 0; i-- {
-			pos := positions[i]
-			if pos == 0 {
-				continue
-			}
-			r := m.buf.RuneAt(pos - 1)
-			ops = append(ops, buffer.Operation{
-				Type: "insert",
-				Pos:  pos - 1,
-				Text: string(r),
-			})
-			m.moveGapTo(pos)
-			m.buf.Backspace()
-			if pos == primaryPos {
-				primaryDeleted = true
-			}
-		}
-		if len(ops) > 0 {
-			m.undoStack.PushComposite(ops)
-		}
-		if primaryDeleted {
-			m.cursor.Col--
-			if m.cursor.Col < 0 {
-				m.cursor.Col = 0
-			}
-		}
-		for i := range m.extraCursors {
-			if m.extraCursors[i].Col > 0 {
-				m.extraCursors[i].Col--
-			}
-		}
-		m.refreshExtraCursorGapPos()
-		m.syncGapToCursor()
-		m.modified = true
-		m.sendDidChange()
-	} else {
-		r := m.buf.RuneAt(m.buf.GapPosition() - 1)
-		m.undoStack.Push(buffer.Operation{
-			Type: "insert",
-			Pos:  m.buf.GapPosition() - 1,
-			Text: string(r),
-		})
-		if m.buf.Backspace() {
-			m.cursor.Col--
-			if m.cursor.Col < 0 {
-				m.cursor.Col = 0
-			}
-			m.modified = true
-			m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
-			m.sendDidChange()
-		}
-	}
-	return m, nil
 }
 
-func (m *Model) handleDelete() (tea.Model, tea.Cmd) {
-	m.clearSelection()
-	if m.buf.GapPosition() >= m.buf.Len() && len(m.extraCursors) == 0 {
-		return m, nil
-	}
+func (m *Model) beginShiftSelection() {
+	m.undoStack.BreakGroup()
+	m.startSelection()
+}
 
-	if len(m.extraCursors) > 0 {
-		positions := m.sortedCursorPositions()
-		var ops []buffer.Operation
-		// High → low so lower positions stay valid.
-		for i := len(positions) - 1; i >= 0; i-- {
-			pos := positions[i]
-			if pos >= m.buf.Len() {
-				continue
-			}
-			r := m.buf.RuneAt(pos)
-			ops = append(ops, buffer.Operation{
-				Type: "insert",
-				Pos:  pos,
-				Text: string(r),
-			})
-			m.moveGapTo(pos)
-			m.buf.DeleteForward()
+func (m *Model) handleRune(runes []rune) {
+	ch := runes[0]
+	if m.config.AutoCloseEnabled {
+		if m.handleSmartSkip(ch) {
+			return
 		}
-		if len(ops) > 0 {
-			m.undoStack.PushComposite(ops)
-			m.refreshExtraCursorGapPos()
-			m.syncGapToCursor()
-			m.modified = true
-			m.sendDidChange()
-		}
-	} else {
-		r := m.buf.RuneAt(m.buf.GapPosition())
-		m.undoStack.Push(buffer.Operation{
-			Type: "insert",
-			Pos:  m.buf.GapPosition(),
-			Text: string(r),
-		})
-		if m.buf.DeleteForward() {
-			m.modified = true
-			m.sendDidChange()
+		if _, ok := shouldAutoClose(ch); ok {
+			m.handleAutoClose(ch)
+			return
 		}
 	}
-	return m, nil
+	m.insertTextAtAllCursors(string(runes), "type")
+}
+
+// isAllowedKeybinding accepts only ctrl/alt combinations and F1-F12.
+func isAllowedKeybinding(key string) bool {
+	if strings.HasPrefix(key, "ctrl+") || strings.HasPrefix(key, "alt+") {
+		return true
+	}
+	if len(key) >= 2 && key[0] == 'f' {
+		n, err := strconv.Atoi(key[1:])
+		return err == nil && n >= 1 && n <= 12
+	}
+	return false
 }
 
 // --- Search input handling ---
@@ -461,42 +338,66 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.mode = ModeNormal
 		m.searchMatches = nil
-		return m, nil
-
-	case "enter":
-		m.doSearch()
-		if len(m.searchMatches) > 0 {
-			m.navigateToMatch(0)
-		}
-		if m.mode == ModeReplace {
-			m.doReplace()
-		}
+		m.searchFocus = SearchFocusFind
+		m.undoStack.BreakGroup()
 		return m, nil
 
 	case "tab":
 		if m.mode == ModeReplace {
-			// For now, tab stays in replace mode
+			if m.searchFocus == SearchFocusFind {
+				m.searchFocus = SearchFocusReplace
+			} else {
+				m.searchFocus = SearchFocusFind
+			}
 		}
 		return m, nil
 
+	case "enter":
+		if m.mode == ModeSearch || m.searchFocus == SearchFocusFind {
+			if len(m.searchMatches) == 0 {
+				m.performSearch()
+			}
+			m.searchNext(1)
+			return m, nil
+		}
+		if len(m.searchMatches) == 0 {
+			m.performSearch()
+		}
+		m.replaceCurrent()
+		return m, nil
+
+	case "up":
+		if len(m.searchMatches) == 0 {
+			m.performSearch()
+		}
+		m.searchNext(-1)
+		return m, nil
+
+	case "down":
+		if len(m.searchMatches) == 0 {
+			m.performSearch()
+		}
+		m.searchNext(1)
+		return m, nil
+
 	case "backspace":
-		if m.mode == ModeReplace && m.replaceQuery != "" {
-			m.replaceQuery = m.replaceQuery[:len(m.replaceQuery)-1]
+		if m.mode == ModeReplace && m.searchFocus == SearchFocusReplace {
+			if m.replaceQuery != "" {
+				m.replaceQuery = m.replaceQuery[:len(m.replaceQuery)-1]
+			}
 		} else if m.searchQuery != "" {
 			m.searchQuery = m.searchQuery[:len(m.searchQuery)-1]
+			m.refreshLiveSearch()
 		}
 		return m, nil
 
 	default:
-		if len(msg.Runes) > 0 {
-			if m.mode == ModeReplace && msg.Runes[0] >= 32 {
-				if len(m.searchMatches) > 0 {
-					m.replaceQuery += string(msg.Runes)
-				} else {
-					m.searchQuery += string(msg.Runes)
-				}
-			} else if msg.Runes[0] >= 32 {
+		if len(msg.Runes) > 0 && msg.Runes[0] >= 32 {
+			if m.mode == ModeReplace && m.searchFocus == SearchFocusReplace {
+				m.replaceQuery += string(msg.Runes)
+			} else {
 				m.searchQuery += string(msg.Runes)
+				m.refreshLiveSearch()
 			}
 		}
 		return m, nil
@@ -512,10 +413,20 @@ func (m *Model) handleWelcomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+o":
 		m.enterFilePicker()
 		return m, nil
+	case "enter":
+		m.mode = ModeNormal
+		return m, nil
 	default:
+		if len(msg.Runes) > 0 && msg.Runes[0] >= '1' && msg.Runes[0] <= '5' {
+			idx := int(msg.Runes[0] - '1')
+			if idx < len(m.recentFiles) {
+				m.openFile(m.recentFiles[idx].Path)
+			}
+			return m, nil
+		}
 		if len(msg.Runes) > 0 && msg.Runes[0] >= 32 {
 			m.mode = ModeNormal
-			m.handleKey(msg)
+			m.handleRune(msg.Runes)
 			return m, nil
 		}
 	}
@@ -546,12 +457,18 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "up":
+		if len(m.paletteResults) == 0 {
+			return m, nil
+		}
 		m.paletteSel--
 		if m.paletteSel < 0 {
 			m.paletteSel = len(m.paletteResults) - 1
 		}
 
 	case "down":
+		if len(m.paletteResults) == 0 {
+			return m, nil
+		}
 		m.paletteSel++
 		if m.paletteSel >= len(m.paletteResults) {
 			m.paletteSel = 0
@@ -575,18 +492,7 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) paletteResult() {
-	if m.paletteQuery == "" {
-		m.paletteResults = m.paletteActions
-		return
-	}
-	q := strings.ToLower(m.paletteQuery)
-	var filtered []command.Action
-	for _, a := range m.paletteActions {
-		if strings.Contains(strings.ToLower(a.Label), q) || strings.Contains(strings.ToLower(a.ID), q) {
-			filtered = append(filtered, a)
-		}
-	}
-	m.paletteResults = filtered
+	m.paletteResults = m.registry.Filter(m.paletteQuery)
 }
 
 // --- File Picker key handler ---
@@ -605,16 +511,29 @@ func (m *Model) loadDirectory() {
 		m.filePickerFiles = nil
 		return
 	}
-	m.filePickerFiles = nil
+
+	query := strings.ToLower(m.filePickerQuery)
+	var dirs, files []string
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() {
-			name += "/"
-		}
-		if m.filePickerQuery == "" || strings.Contains(strings.ToLower(name), strings.ToLower(m.filePickerQuery)) {
-			m.filePickerFiles = append(m.filePickerFiles, name)
+			if query == "" || strings.Contains(strings.ToLower(name), query) {
+				dirs = append(dirs, name+"/")
+			}
+		} else if query == "" || strings.Contains(strings.ToLower(name), query) {
+			files = append(files, name)
 		}
 	}
+	sort.Strings(dirs)
+	sort.Strings(files)
+
+	m.filePickerFiles = nil
+	abs, err := filepath.Abs(m.filePickerDir)
+	if err == nil && filepath.Dir(abs) != abs {
+		m.filePickerFiles = append(m.filePickerFiles, "../")
+	}
+	m.filePickerFiles = append(m.filePickerFiles, dirs...)
+	m.filePickerFiles = append(m.filePickerFiles, files...)
 }
 
 func (m *Model) handleFilePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -629,6 +548,12 @@ func (m *Model) handleFilePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if m.filePickerSel >= 0 && m.filePickerSel < len(m.filePickerFiles) {
 			name := m.filePickerFiles[m.filePickerSel]
+			if name == "../" {
+				m.filePickerDir = filepath.Dir(m.filePickerDir)
+				m.filePickerSel = 0
+				m.loadDirectory()
+				return m, nil
+			}
 			fullPath := filepath.Join(m.filePickerDir, strings.TrimSuffix(name, "/"))
 			info, err := os.Stat(fullPath)
 			if err == nil && info.IsDir() {
@@ -637,17 +562,25 @@ func (m *Model) handleFilePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.loadDirectory()
 				return m, nil
 			}
-			m.openFile(fullPath)
+			if m.openFile(fullPath) {
+				m.mode = ModeNormal
+			}
 		}
 		return m, nil
 
 	case "up":
+		if len(m.filePickerFiles) == 0 {
+			return m, nil
+		}
 		m.filePickerSel--
 		if m.filePickerSel < 0 {
 			m.filePickerSel = len(m.filePickerFiles) - 1
 		}
 
 	case "down":
+		if len(m.filePickerFiles) == 0 {
+			return m, nil
+		}
 		m.filePickerSel++
 		if m.filePickerSel >= len(m.filePickerFiles) {
 			m.filePickerSel = 0
@@ -684,11 +617,11 @@ func (m *Model) handleSaveAsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "enter":
-		if m.saveAsQuery != "" {
-			m.filename = m.saveAsQuery
-			m.language = highlight.DetectLanguage(m.filename)
-			m.save()
-			m.addRecentFile(m.filename)
+		target := strings.TrimSpace(m.saveAsQuery)
+		if target == "" {
+			return m, nil
+		}
+		if m.saveTo(target, false, false) {
 			m.mode = ModeNormal
 		}
 		return m, nil
@@ -710,6 +643,7 @@ func (m *Model) handleSaveAsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) enterRename() {
 	if m.filename == "" {
+		m.showError("No file to rename. Save first (Ctrl+S).")
 		return
 	}
 	m.mode = ModeRename
@@ -762,7 +696,7 @@ func (m *Model) confirmRename() (tea.Model, tea.Cmd) {
 
 	if m.modified {
 		m.save()
-		if m.modified {
+		if m.mode == ModeConfirm || m.modified {
 			m.renameError = "Error saving before rename."
 			return m, nil
 		}
@@ -790,6 +724,7 @@ func (m *Model) confirmRename() (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) enterGoToLine() {
+	m.undoStack.BreakGroup()
 	m.mode = ModeGoToLine
 	m.goToLineInput = ""
 }
@@ -811,7 +746,7 @@ func (m *Model) handleGoToLineKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cursor.SetPos(num-1, 0)
 		m.clampCursor()
 		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.ensureCursorVisible()
 		m.mode = ModeNormal
 		return m, nil
 	case "backspace":
@@ -829,27 +764,62 @@ func (m *Model) handleGoToLineKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // --- Confirmation dialog ---
 
 func (m *Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "s", "S":
-		m.save()
-		if m.confirmAction == ConfirmQuit {
-			return m, tea.Quit
+	key := msg.String()
+
+	switch m.confirmAction {
+	case ConfirmOverwrite:
+		switch key {
+		case "y", "Y":
+			path := m.pendingSavePath
+			returnMode := m.confirmReturnMode
+			m.mode = returnMode
+			if m.saveTo(path, true, false) {
+				m.mode = ModeNormal
+			} else if m.mode != ModeConfirm {
+				m.mode = returnMode
+			}
+			return m, nil
+		case "n", "N", "esc", "c", "C":
+			m.mode = m.confirmReturnMode
+			return m, nil
 		}
-		m.closeRequested = true
-		m.mode = ModeNormal
 		return m, nil
-	case "d", "D", "n", "N":
-		if m.confirmAction == ConfirmQuit {
+
+	case ConfirmQuit:
+		switch key {
+		case "s", "S":
+			m.save()
+			if !m.modified && m.confirmAction == ConfirmQuit {
+				return m, tea.Quit
+			}
+			return m, nil
+		case "d", "D", "n", "N":
 			return m, tea.Quit
+		case "c", "C", "esc":
+			m.mode = ModeNormal
+			return m, nil
 		}
-		m.closeRequested = true
-		m.mode = ModeNormal
 		return m, nil
-	case "c", "C", "esc":
-		m.mode = ModeNormal
+
+	default: // ConfirmCloseTab
+		switch key {
+		case "s", "S":
+			m.save()
+			if !m.modified && m.confirmAction == ConfirmCloseTab {
+				m.closeRequested = true
+				m.mode = ModeNormal
+			}
+			return m, nil
+		case "d", "D", "n", "N":
+			m.closeRequested = true
+			m.mode = ModeNormal
+			return m, nil
+		case "c", "C", "esc":
+			m.mode = ModeNormal
+			return m, nil
+		}
 		return m, nil
 	}
-	return m, nil
 }
 
 // --- Mouse handler ---
@@ -865,33 +835,41 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
-		m.clearExtraCursors()
-		lineNumWidth := m.lineNumberWidth()
-		clickLine := m.viewport.ScrollY() + msg.Y
-		clickCol := msg.X - lineNumWidth - 1 + m.viewport.ScrollX()
-		if clickCol < 0 {
-			clickCol = 0
+		m.undoStack.BreakGroup()
+		_, pos := m.mousePosition(msg)
+		if msg.Shift && (m.hasSelection() || m.selAnchor >= 0) {
+			anchor := m.selAnchor
+			if m.hasSelection() {
+				start, end := m.normalizedSelection()
+				if m.cursorPos() == start {
+					anchor = end
+				} else {
+					anchor = start
+				}
+			}
+			if anchor < 0 {
+				anchor = m.cursorPos()
+			}
+			m.selAnchor = anchor
+			m.setCursorPos(pos)
+			m.syncGapToCursor()
+			m.updateSelection()
+		} else {
+			m.clearExtraCursors()
+			m.setCursorPos(pos)
+			m.syncGapToCursor()
+			m.selAnchor = pos
+			m.selStart = pos
+			m.selEnd = pos
+			m.selecting = true
 		}
-		m.cursor.SetPos(clickLine, clickCol)
-		m.clampCursor()
-		m.syncGapToCursor()
-		pos := m.buf.GapPosition()
-		m.selStart = pos
-		m.selEnd = pos
-		m.selecting = true
 		return m, nil
 
 	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionMotion && m.selecting:
-		lineNumWidth := m.lineNumberWidth()
-		clickLine := m.viewport.ScrollY() + msg.Y
-		clickCol := msg.X - lineNumWidth - 1 + m.viewport.ScrollX()
-		if clickCol < 0 {
-			clickCol = 0
-		}
-		m.cursor.SetPos(clickLine, clickCol)
-		m.clampCursor()
+		_, pos := m.mousePosition(msg)
+		m.setCursorPos(pos)
 		m.syncGapToCursor()
-		m.selEnd = m.buf.GapPosition()
+		m.updateSelection()
 		return m, nil
 
 	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionRelease:
@@ -902,4 +880,70 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+func (m *Model) mousePosition(msg tea.MouseMsg) (line, pos int) {
+	line = m.viewport.ScrollY() + msg.Y
+	if line < 0 {
+		line = 0
+	}
+	if line >= m.buf.LineCount() {
+		line = m.buf.LineCount() - 1
+	}
+	lineNumWidth := m.lineNumberWidth()
+	cell := msg.X - lineNumWidth - 1 + m.viewport.ScrollX()
+	if cell < 0 {
+		cell = 0
+	}
+	col := render.RuneIndexAt(m.buf.Line(line), cell, tabDisplayWidth)
+	pos = m.buf.Index(line, col)
+	return line, pos
+}
+
+// --- Auto-close ---
+
+func (m *Model) handleAutoClose(openChar rune) {
+	closer, ok := shouldAutoClose(openChar)
+	if !ok {
+		return
+	}
+	pair := string(openChar) + string(closer)
+
+	if m.hasSelection() {
+		start, _ := m.normalizedSelection()
+		m.replaceSelection(pair)
+		m.markAutoClosed(start)
+		m.setCursorPos(start + 1)
+		m.syncGapToCursor()
+		return
+	}
+
+	positions := m.uniqueCursorPositions()
+	if len(positions) == 0 {
+		return
+	}
+	m.insertTextAtAllCursors(pair, "")
+	for _, pos := range positions {
+		m.markAutoClosed(pos)
+	}
+
+	// insertTextAtAllCursors leaves each cursor after the pair; place it between.
+	m.setCursorPos(m.cursorPos() - 1)
+	for i := range m.extraCursors {
+		pos := m.buf.Index(m.extraCursors[i].Line, m.extraCursors[i].Col)
+		m.extraCursors[i].Line, m.extraCursors[i].Col = m.buf.LineCol(pos - 1)
+	}
+	m.syncGapToCursor()
+}
+
+// handleSmartSkip moves over an auto-closed closing rune instead of typing it.
+func (m *Model) handleSmartSkip(char rune) bool {
+	pos := m.cursorPos()
+	if m.buf.RuneAt(pos) == char && m.isAutoClosed(pos-1) {
+		m.setCursorPos(pos + 1)
+		m.syncGapToCursor()
+		m.undoStack.BreakGroup()
+		return true
+	}
+	return false
 }

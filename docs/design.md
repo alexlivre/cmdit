@@ -8,10 +8,13 @@ documento é a fonte canônica de “como funciona” e “o que precisa ser ver
 
 - Repositório canônico: `https://github.com/alexlivre/cmdit` (branch `main`).
 - Estado analisado: árvore em `main` após `d6da238`, versão declarada `v0.4.3`
-  (`internal/editor/editor.go:29`).
+  (`internal/editor/editor.go:29`) — linha de base da análise.
 - Data da análise: 2026-12-13.
-- Status: pronto para planejamento (`writing-plans`); nenhuma pergunta aberta
-  bloqueante. Escopo: oito workstreams (WS1–WS8).
+- Status: contrato implementado na `v0.5.0`; os MUSTs de WS1–WS8 são
+  verificados pela suíte (`go test ./... -race`) e pelos testes de aceite
+  correspondentes. A árvore de referência citada nas seções seguintes é a da
+  análise; os caminhos de linha podem ter mudado com a implementação.
+- Escopo: oito workstreams (WS1–WS8).
 
 ## Contexto
 
@@ -33,11 +36,11 @@ Camadas: `cmd/cmdit` → `internal/tabs.SplitContainer` → `TabManager` →
 - Dependências e licenças conferidas nas fontes abertas: `x/ansi v0.11.6` (MIT) e
   `go-osc52/v2 v2.0.1` (MIT) — ver `research/cmdit-improvements.md` R1–R3.
 
-### O que **não** foi verificado nesta sessão
+### Limites da análise
 
-- `go build`, `go test`, `go vet` e `gofmt` (o ambiente do arquiteto não executa
-  código do projeto). Contagem de testes/cobertura do README **não** foi
-  reproduzida e deve ser tratada como não verificável até a execução.
+- A análise arquitetural não executou o código do projeto. A implementação da
+  `v0.5.0` executou `go build ./...`, `go vet ./...` e `go test ./... -race`;
+  a cobertura real por pacote está registrada no `CHANGELOG.md` da release.
 - Comportamento real de OSC52 nos terminais listados; o desenho tolera terminais
   que ignoram a sequência.
 

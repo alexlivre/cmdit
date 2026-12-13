@@ -5,6 +5,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/alexlivre/cmdit/internal/render"
 )
 
 // SplitDirection indicates the layout orientation.
@@ -67,7 +69,7 @@ func (s *SplitContainer) HasSplit() bool {
 // Split creates a right pane from the current left pane and a new TabManager.
 func (s *SplitContainer) Split(direction SplitDirection) {
 	if s.right != nil {
-		return // already split
+		return
 	}
 	s.direction = direction
 	s.right = New()
@@ -76,15 +78,23 @@ func (s *SplitContainer) Split(direction SplitDirection) {
 
 // Init implements tea.Model.
 func (s *SplitContainer) Init() tea.Cmd {
-	if s.right == nil {
-		return s.left.Init()
+	cmds := []tea.Cmd{s.left.Init(), autoSaveTick()}
+	if s.right != nil {
+		cmds = append(cmds, s.right.Init())
 	}
-	return tea.Batch(s.left.Init(), s.right.Init())
+	return tea.Batch(cmds...)
 }
 
 // Update implements tea.Model.
 func (s *SplitContainer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case autoSaveMsg:
+		s.left.AutoSaveAll()
+		if s.right != nil {
+			s.right.AutoSaveAll()
+		}
+		return s, autoSaveTick()
+
 	case tea.WindowSizeMsg:
 		return s.handleResize(msg)
 
@@ -95,31 +105,36 @@ func (s *SplitContainer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return s.handleKey(msg)
 	}
 
-	// Single pane mode
 	if s.right == nil {
-		newLeft, cmd := s.left.Update(msg)
-		if lm, ok := newLeft.(*TabManager); ok {
-			s.left = lm
-		}
-		return s, cmd
+		return s.delegateLeft(msg)
 	}
-
-	// Delegate to active side
-	var cmd tea.Cmd
 	if s.activeSide == 0 {
-		newLeft, c := s.left.Update(msg)
-		if lm, ok := newLeft.(*TabManager); ok {
-			s.left = lm
-		}
-		cmd = c
-	} else {
-		newRight, c := s.right.Update(msg)
-		if rm, ok := newRight.(*TabManager); ok {
-			s.right = rm
-		}
-		cmd = c
+		return s.delegateLeft(msg)
 	}
+	return s.delegateRight(msg)
+}
 
+func (s *SplitContainer) delegateLeft(msg tea.Msg) (tea.Model, tea.Cmd) {
+	newLeft, cmd := s.left.Update(msg)
+	if lm, ok := newLeft.(*TabManager); ok {
+		s.left = lm
+	}
+	if s.left.QuitRequested() {
+		s.shutdownAll()
+		return s, tea.Quit
+	}
+	return s, cmd
+}
+
+func (s *SplitContainer) delegateRight(msg tea.Msg) (tea.Model, tea.Cmd) {
+	newRight, cmd := s.right.Update(msg)
+	if rm, ok := newRight.(*TabManager); ok {
+		s.right = rm
+	}
+	if s.right.QuitRequested() {
+		s.shutdownAll()
+		return s, tea.Quit
+	}
 	return s, cmd
 }
 
@@ -128,26 +143,25 @@ func (s *SplitContainer) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd
 	s.height = msg.Height
 
 	if s.right == nil {
-		newLeft, cmd := s.left.Update(tea.WindowSizeMsg{Width: msg.Width, Height: msg.Height})
-		if lm, ok := newLeft.(*TabManager); ok {
-			s.left = lm
-		}
-		return s, cmd
+		return s.delegateLeft(tea.WindowSizeMsg{Width: msg.Width, Height: msg.Height})
 	}
 
 	leftW, leftH, rightW, rightH := s.calculateSizes()
+	cmds := make([]tea.Cmd, 0, 2)
 
 	newLeft, cmdL := s.left.Update(tea.WindowSizeMsg{Width: leftW, Height: leftH})
 	if lm, ok := newLeft.(*TabManager); ok {
 		s.left = lm
 	}
+	cmds = append(cmds, cmdL)
 
 	newRight, cmdR := s.right.Update(tea.WindowSizeMsg{Width: rightW, Height: rightH})
 	if rm, ok := newRight.(*TabManager); ok {
 		s.right = rm
 	}
+	cmds = append(cmds, cmdR)
 
-	return s, tea.Batch(cmdL, cmdR)
+	return s, tea.Batch(cmds...)
 }
 
 // View implements tea.Model.
@@ -155,21 +169,14 @@ func (s *SplitContainer) View() string {
 	if s.right == nil {
 		return s.left.View()
 	}
-
 	if s.width == 0 || s.height == 0 {
 		return ""
 	}
 
 	leftW, leftH, rightW, rightH := s.calculateSizes()
+	leftView := constrainView(s.left.View(), leftW, leftH)
+	rightView := constrainView(s.right.View(), rightW, rightH)
 
-	leftView := s.left.View()
-	rightView := s.right.View()
-
-	// Constrain views to their sizes
-	leftView = constrainView(leftView, leftW, leftH)
-	rightView = constrainView(rightView, rightW, rightH)
-
-	// Build split with border
 	if s.direction == SplitHorizontal {
 		return s.renderHorizontal(leftView, rightView, leftW, leftH, rightW, rightH)
 	}
@@ -189,27 +196,20 @@ func (s *SplitContainer) renderHorizontal(left, right string, leftW, leftH, righ
 	}
 
 	var result []string
-	maxLines := leftH
-	if rightH > maxLines {
-		maxLines = rightH
-	}
-
+	maxLines := max(leftH, rightH)
 	for i := 0; i < maxLines; i++ {
 		leftLine := ""
 		rightLine := ""
-
 		if i < len(leftLines) {
-			leftLine = padRight(leftLines[i], leftW)
+			leftLine = render.Fit(leftLines[i], leftW)
 		} else {
-			leftLine = blankLine(leftW)
+			leftLine = render.Blank(leftW)
 		}
-
 		if i < len(rightLines) {
-			rightLine = padRight(rightLines[i], rightW)
+			rightLine = render.Fit(rightLines[i], rightW)
 		} else {
-			rightLine = blankLine(rightW)
+			rightLine = render.Blank(rightW)
 		}
-
 		result = append(result, leftLine+borderChar+rightLine)
 	}
 
@@ -221,16 +221,16 @@ func (s *SplitContainer) renderVertical(top, bottom string, topW, topH, bottomW,
 	topLines := splitLines(top, topH)
 	bottomLines := splitLines(bottom, bottomH)
 
-	borderLine := ""
+	border := strings.Repeat("─", topW)
 	if s.activeSide == 0 {
-		borderLine = s.activeBorder.Render(string(repeatChar('─', topW)))
+		border = s.activeBorder.Render(border)
 	} else {
-		borderLine = s.inactiveBorder.Render(string(repeatChar('─', topW)))
+		border = s.inactiveBorder.Render(border)
 	}
 
 	var result []string
 	result = append(result, topLines...)
-	result = append(result, borderLine)
+	result = append(result, border)
 	result = append(result, bottomLines...)
 
 	return lipgloss.JoinVertical(lipgloss.Left, result...)
@@ -251,7 +251,6 @@ func (s *SplitContainer) calculateSizes() (int, int, int, int) {
 		return leftW, s.height, rightW, s.height
 	}
 
-	// Vertical
 	topH := int(float64(s.height-1) * s.ratio)
 	if topH < 3 {
 		topH = 3
@@ -268,74 +267,53 @@ func (s *SplitContainer) calculateSizes() (int, int, int, int) {
 func (s *SplitContainer) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 
-	// Split management
-	switch key {
-	case "ctrl+\\":
+	if key == "ctrl+\\" {
 		if s.right == nil {
-			// Create split
 			s.Split(SplitHorizontal)
-			return s, tea.Batch(s.left.Init(), s.right.Init())
+			resizeModel, resizeCmd := s.handleResize(tea.WindowSizeMsg{Width: s.width, Height: s.height})
+			s = resizeModel.(*SplitContainer)
+			return s, tea.Batch(s.left.Init(), s.right.Init(), resizeCmd)
 		}
-		// Toggle focus between splits
 		s.activeSide = 1 - s.activeSide
 		return s, nil
 	}
 
-	// Single pane mode: delegate to left
 	if s.right == nil {
-		newLeft, cmd := s.left.Update(msg)
-		if lm, ok := newLeft.(*TabManager); ok {
-			s.left = lm
-		}
-		return s, cmd
+		return s.delegateLeft(msg)
 	}
-
-	// Delegate to active side
-	var cmd tea.Cmd
 	if s.activeSide == 0 {
-		newLeft, c := s.left.Update(msg)
-		if lm, ok := newLeft.(*TabManager); ok {
-			s.left = lm
-		}
-		cmd = c
-	} else {
-		newRight, c := s.right.Update(msg)
-		if rm, ok := newRight.(*TabManager); ok {
-			s.right = rm
-		}
-		cmd = c
+		return s.delegateLeft(msg)
 	}
-
-	return s, cmd
+	return s.delegateRight(msg)
 }
 
 // handleMouse processes mouse events for clicking between splits.
 func (s *SplitContainer) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if s.right != nil {
+	if s.right != nil && msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
 		leftW, _, _, _ := s.calculateSizes()
-
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			if msg.X <= leftW {
-				s.activeSide = 0
-			} else {
-				s.activeSide = 1
-			}
+		if msg.X <= leftW {
+			s.activeSide = 0
+		} else {
+			s.activeSide = 1
 		}
 	}
 
-	// Single pane or delegate to active side
 	if s.right == nil || s.activeSide == 0 {
-		newLeft, cmd := s.left.Update(msg)
-		if lm, ok := newLeft.(*TabManager); ok {
-			s.left = lm
-		}
-		return s, cmd
+		return s.delegateLeft(msg)
 	}
-	newRight, cmd := s.right.Update(msg)
-	if rm, ok := newRight.(*TabManager); ok {
-		s.right = rm
+	return s.delegateRight(msg)
+}
+
+// Shutdown releases both panes.
+func (s *SplitContainer) Shutdown() {
+	s.left.Shutdown()
+	if s.right != nil {
+		s.right.Shutdown()
 	}
-	return s, cmd
+}
+
+func (s *SplitContainer) shutdownAll() {
+	s.Shutdown()
 }
 
 // --- Helpers ---
@@ -351,48 +329,18 @@ func splitLines(s string, maxLines int) []string {
 	return lines
 }
 
-func padRight(s string, width int) string {
-	runes := []rune(s)
-	if len(runes) >= width {
-		return string(runes[:width])
-	}
-	return s + string(repeatChar(' ', width-len(runes)))
-}
-
-func blankLine(width int) string {
-	return string(repeatChar(' ', width))
-}
-
-func repeatChar(c rune, n int) []rune {
-	result := make([]rune, n)
-	for i := range result {
-		result[i] = c
-	}
-	return result
-}
-
 func constrainView(view string, width, height int) string {
 	lines := strings.Split(view, "\n")
 
-	// Constrain width
-	var constrained []string
+	constrained := make([]string, 0, height)
 	for _, line := range lines {
-		runes := []rune(line)
-		if len(runes) > width {
-			constrained = append(constrained, string(runes[:width]))
-		} else if len(runes) < width {
-			constrained = append(constrained, line+string(repeatChar(' ', width-len(runes))))
-		} else {
-			constrained = append(constrained, line)
+		if len(constrained) >= height {
+			break
 		}
-	}
-
-	// Constrain height
-	if len(constrained) > height {
-		constrained = constrained[:height]
+		constrained = append(constrained, render.Fit(line, width))
 	}
 	for len(constrained) < height {
-		constrained = append(constrained, string(repeatChar(' ', width)))
+		constrained = append(constrained, render.Blank(width))
 	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, constrained...)

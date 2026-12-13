@@ -1,11 +1,14 @@
 package editor
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/alexlivre/cmdit/internal/fileio"
 )
 
 func TestBinaryFileDetection(t *testing.T) {
@@ -13,15 +16,22 @@ func TestBinaryFileDetection(t *testing.T) {
 
 	// Write a binary file (contains null bytes)
 	binPath := filepath.Join(dir, "binary.bin")
-	os.WriteFile(binPath, []byte{0x00, 0x01, 0x02, 0xFF, 0xFE}, 0644)
+	if err := os.WriteFile(binPath, []byte{0x00, 0x01, 0x02, 0xFF, 0xFE}, 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	m, err := NewWithFile(binPath)
-	// Should handle gracefully - not crash
-	if err != nil {
-		t.Logf("binary file opened with error (expected): %v", err)
+	if !errors.Is(err, fileio.ErrBinary) {
+		t.Fatalf("err = %v, want fileio.ErrBinary", err)
 	}
-	if m != nil {
-		t.Logf("loaded %d bytes from binary file", m.buf.Len())
+	if m == nil {
+		t.Fatal("NewWithFile returned a nil model")
+	}
+	if m.buf.Len() != 0 {
+		t.Fatalf("binary content was loaded: %d bytes", m.buf.Len())
+	}
+	if m.Filename() != "" {
+		t.Fatalf("refused file must not keep a filename, got %q", m.Filename())
 	}
 }
 

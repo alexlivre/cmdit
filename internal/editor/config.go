@@ -15,6 +15,9 @@ type Config struct {
 	AutoSaveEnabled  bool              `json:"auto_save_enabled"`
 	Theme            string            `json:"theme"`
 	Keybindings      map[string]string `json:"keybindings"`
+	Osc52Enabled     bool              `json:"osc52_enabled"`
+	Osc52MaxBytes    int               `json:"osc52_max_bytes"`
+	LSPEnabled       bool              `json:"lsp_enabled"`
 }
 
 // DefaultConfig returns the default configuration.
@@ -27,6 +30,9 @@ func DefaultConfig() Config {
 		AutoSaveEnabled:  true,
 		Theme:            "dark",
 		Keybindings:      map[string]string{},
+		Osc52Enabled:     true,
+		Osc52MaxBytes:    65536,
+		LSPEnabled:       true,
 	}
 }
 
@@ -64,6 +70,9 @@ func LoadConfig() (Config, error) {
 	if cfg.Keybindings == nil {
 		cfg.Keybindings = map[string]string{}
 	}
+	if cfg.Osc52MaxBytes <= 0 {
+		cfg.Osc52MaxBytes = 65536
+	}
 
 	return cfg, nil
 }
@@ -79,11 +88,15 @@ func SaveConfig(cfg Config) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
+	_ = os.Chmod(dir, 0700)
 
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	return os.WriteFile(path, data, 0600)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0600)
 }

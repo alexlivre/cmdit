@@ -127,7 +127,7 @@ func TestDoSearchMultibyteContentMatchesAreRuneIndices(t *testing.T) {
 	m.buf.InsertString("ábc")
 	m.syncGapToCursor()
 	m.searchQuery = "b"
-	m.doSearch()
+	m.performSearch()
 	if len(m.searchMatches) != 1 {
 		t.Fatalf("doSearch: expected 1 match, got %d", len(m.searchMatches))
 	}
@@ -166,7 +166,7 @@ func TestMultiCursorUndoAtomico(t *testing.T) {
 		{Line: 0, Col: 8, GapPos: 8},
 	}
 
-	m.insertTextAtAllCursors("x")
+	m.insertTextAtAllCursors("x", "")
 
 	content := m.buf.String()
 	if len(content) != 14 {
@@ -186,8 +186,8 @@ func TestReplaceUndo(t *testing.T) {
 	m.buf = buffer.NewBufferFromString("hello world")
 	m.searchQuery = "world"
 	m.replaceQuery = "golang"
-	m.doSearch()
-	m.doReplace()
+	m.performSearch()
+	m.replaceCurrent()
 
 	if m.buf.String() != "hello golang" {
 		t.Fatalf("expected 'hello golang', got %q", m.buf.String())
@@ -261,7 +261,7 @@ func TestBackspaceMultiCursorColClamp(t *testing.T) {
 	m.syncGapToCursor()
 
 	for i := 0; i < 3; i++ {
-		m.handleBackspace()
+		m.backspaceAtAllCursors()
 	}
 
 	if m.cursor.Col != 0 {
@@ -274,7 +274,7 @@ func TestSearchHighlightUnicode(t *testing.T) {
 	m.mode = ModeNormal
 	m.buf = buffer.NewBufferFromString("cafe com leite")
 	m.searchQuery = "cafe"
-	m.doSearch()
+	m.performSearch()
 
 	if len(m.searchMatches) != 1 {
 		t.Fatalf("expected 1 match for 'cafe', got %d", len(m.searchMatches))

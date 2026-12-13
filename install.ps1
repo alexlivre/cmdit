@@ -6,7 +6,25 @@ param(
 )
 
 $repo = "alexlivre/cmdit"
-$arch = if ([Environment]::Is64BitOperatingSystem) { "amd64" } else { "386" }
+
+$archRaw = $env:PROCESSOR_ARCHITECTURE
+if ([string]::IsNullOrWhiteSpace($archRaw)) {
+    $archRaw = [Environment]::GetEnvironmentVariable("PROCESSOR_ARCHITECTURE")
+}
+
+switch ($archRaw.ToUpperInvariant()) {
+    "ARM64" { $arch = "arm64" }
+    "AMD64" { $arch = "amd64" }
+    "X86" {
+        Write-Error "cmdit does not publish a 32-bit Windows binary. Use a 64-bit (AMD64 or ARM64) Windows build."
+        exit 1
+    }
+    default {
+        Write-Error "Unsupported Windows architecture: '$archRaw'. cmdit publishes amd64 and arm64 builds."
+        exit 1
+    }
+}
+
 $binary = "cmdit-windows-$arch.exe"
 
 if ($Version -eq "latest") {

@@ -1,6 +1,8 @@
 package tabs
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/alexlivre/cmdit/internal/editor"
@@ -9,7 +11,7 @@ import (
 
 // TestCloseTabSaveClose tests: modified file → Ctrl+W → S (save) → tab closes
 func TestCloseTabSaveClose(t *testing.T) {
-	tm, err := NewWithFile("README.md")
+	tm, err := NewWithFile(tempReadme(t))
 	if err != nil {
 		t.Fatalf("NewWithFile failed: %v", err)
 	}
@@ -65,7 +67,7 @@ func TestCloseTabSaveClose(t *testing.T) {
 
 // TestCloseTabDiscardClose tests: modified file → Ctrl+W → D (discard) → tab closes
 func TestCloseTabDiscardClose(t *testing.T) {
-	tm, err := NewWithFile("README.md")
+	tm, err := NewWithFile(tempReadme(t))
 	if err != nil {
 		t.Fatalf("NewWithFile failed: %v", err)
 	}
@@ -103,7 +105,7 @@ func TestCloseTabDiscardClose(t *testing.T) {
 
 // TestCloseTabCancel tests: modified file → Ctrl+W → C (cancel) → tab stays open
 func TestCloseTabCancel(t *testing.T) {
-	tm, err := NewWithFile("README.md")
+	tm, err := NewWithFile(tempReadme(t))
 	if err != nil {
 		t.Fatalf("NewWithFile failed: %v", err)
 	}
@@ -127,7 +129,7 @@ func TestCloseTabCancel(t *testing.T) {
 
 // TestCtrlTNewTab tests that Ctrl+T creates a new empty tab
 func TestCtrlTNewTab(t *testing.T) {
-	tm, err := NewWithFile("README.md")
+	tm, err := NewWithFile(tempReadme(t))
 	if err != nil {
 		t.Fatalf("NewWithFile failed: %v", err)
 	}
@@ -146,7 +148,7 @@ func TestCtrlTNewTab(t *testing.T) {
 
 // TestCtrlWOnCleanTab closes immediately (no dialog)
 func TestCtrlWOnCleanTab(t *testing.T) {
-	tm, err := NewWithFile("README.md")
+	tm, err := NewWithFile(tempReadme(t))
 	if err != nil {
 		t.Fatalf("NewWithFile failed: %v", err)
 	}
@@ -172,7 +174,7 @@ func TestCtrlWOnCleanTab(t *testing.T) {
 
 // TestNextTabWrapsAround tests that F8 cycles through tabs
 func TestNextTabWrapsAround(t *testing.T) {
-	tm, err := NewWithFile("README.md")
+	tm, err := NewWithFile(tempReadme(t))
 	if err != nil {
 		t.Fatalf("NewWithFile failed: %v", err)
 	}
@@ -183,7 +185,7 @@ func TestNextTabWrapsAround(t *testing.T) {
 	// F8 should cycle back to first tab
 	tm.Update(tea.KeyMsg{Type: tea.KeyF8})
 	ed := tm.ActiveEditor()
-	if ed.Filename() != "README.md" {
+	if filepath.Base(ed.Filename()) != "README.md" {
 		t.Errorf("expected to be on README.md, got %s", ed.Filename())
 	}
 	t.Log("✅ PASS: F8 wraps around correctly")
@@ -191,7 +193,7 @@ func TestNextTabWrapsAround(t *testing.T) {
 
 // TestPrevTabGoesBack tests that F7 goes to previous tab
 func TestPrevTabGoesBack(t *testing.T) {
-	tm, err := NewWithFile("README.md")
+	tm, err := NewWithFile(tempReadme(t))
 	if err != nil {
 		t.Fatalf("NewWithFile failed: %v", err)
 	}
@@ -247,7 +249,7 @@ func TestTenTabsNavigation(t *testing.T) {
 }
 
 func TestTabName(t *testing.T) {
-	tm, err := NewWithFile("README.md")
+	tm, err := NewWithFile(tempReadme(t))
 	if err != nil {
 		t.Fatalf("NewWithFile failed: %v", err)
 	}
@@ -293,4 +295,17 @@ func TestSplitCreateAndToggle(t *testing.T) {
 	}
 
 	t.Log("✅ PASS: split create")
+}
+
+func tempReadme(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "README.md")
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

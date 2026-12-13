@@ -1,8 +1,9 @@
 # Decisões de arquitetura — cmdit
 
-Registro do **porquê** das decisões do programa de melhorias. Como o editor
-funciona e qual é o contrato ficam em [`design.md`](design.md); evidência
-externa fica em [`research/cmdit-improvements.md`](research/cmdit-improvements.md).
+Registro do **porquê** das decisões do programa de melhorias, implementado na
+`v0.5.0`. Como o editor funciona e qual é o contrato ficam em
+[`design.md`](design.md); evidência externa fica em
+[`research/cmdit-improvements.md`](research/cmdit-improvements.md).
 
 ## Produto
 
@@ -424,6 +425,25 @@ combinações com `ctrl`, `alt` ou teclas `f1`–`f12`.
 texto; o mapa de configuração continua o mesmo.
 
 **Fonte:** código local (`keys.go`) e WS6 do design.
+
+### D19 — Undo armazena substituições (`Old`/`New`), não comandos inversos
+
+**Contexto:** o modelo anterior guardava operações `insert`/`delete` e aplicava
+o inverso na ordem recebida. Substituições de tamanhos diferentes (replace,
+format-on-save, seleção) corrompiam o buffer porque a ordem e o comprimento não
+eram suficientes para reconstruir o estado.
+
+**Escolha:** cada operação guarda `Pos`, `Old` e `New`; undo aplica
+`delete(New)` + `insert(Old)` na ordem inversa de aplicação, e redo aplica
+`delete(Old)` + `insert(New)` na ordem de aplicação. Unidades carregam um ID
+monotônico, usado como ponto de save (`modified` = ID atual ≠ ID salvo).
+
+**Consequências:** substituições são atômicas e reversíveis; o ponto de save
+sobrevive a truncamento de redo; testes de invariante cobrem sequências
+aleatórias. O histórico é ilimitado, mas digitação/backspace contíguos
+coalescem em blocos de até 200 runas.
+
+**Fonte:** implementação (`internal/buffer/undo.go`).
 
 ## Ainda em aberto
 

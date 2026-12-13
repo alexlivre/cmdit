@@ -31,10 +31,10 @@ Mantido para rastreabilidade. Não é contrato e não deve ser seguido como esta
 atual.
 
 | Documento | Estado |
-|---|---|
-| [`../PLANO.md`](../PLANO.md) | Plano de desenvolvimento antigo (fases 0–11) |
-| [`../PLANO_RENAME.md`](../PLANO_RENAME.md) | Plano da feature de rename (v0.2) |
-| [`../BUG_REPORT.md`](../BUG_REPORT.md) | Relatório de bugs da v0.4.2 |
+|-----------|--------|
+| [`history/PLANO.md`](history/PLANO.md) | Plano de desenvolvimento antigo (fases 0–11) |
+| [`history/PLANO_RENAME.md`](history/PLANO_RENAME.md) | Plano da feature de rename (v0.2) |
+| [`history/BUG_REPORT.md`](history/BUG_REPORT.md) | Relatório de bugs da v0.4.2 |
 | [`superpowers/plans/2026-05-01-fase-9-builtin-features.md`](superpowers/plans/2026-05-01-fase-9-builtin-features.md) | Plano da fase 9 (built-in features) |
 | [`superpowers/plans/2026-07-21-bugfix-all-16-bugs.md`](superpowers/plans/2026-07-21-bugfix-all-16-bugs.md) | Plano dos 16 bugs (v0.4.3) |
 | [`superpowers/specs/2026-07-21-bugfix-all-16-bugs-design.md`](superpowers/specs/2026-07-21-bugfix-all-16-bugs-design.md) | Spec dos 16 bugs (v0.4.3) |

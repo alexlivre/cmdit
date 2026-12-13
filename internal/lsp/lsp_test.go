@@ -86,6 +86,19 @@ func TestShutdownIdempotent(t *testing.T) {
 	}
 }
 
+func TestOnExitCallbackRunsWhenReadLoopStops(t *testing.T) {
+	c := startHangClient(t)
+	exited := make(chan struct{})
+	c.OnExit(func() { close(exited) })
+	c.forceClose()
+
+	select {
+	case <-exited:
+	case <-time.After(3 * time.Second):
+		t.Fatal("OnExit callback did not run")
+	}
+}
+
 // Ensure the hang helper itself exists in CI environments.
 func TestHangHelperAvailable(t *testing.T) {
 	name, _ := hangCommand()

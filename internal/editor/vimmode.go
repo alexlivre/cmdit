@@ -4,8 +4,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/alexlivre/cmdit/internal/buffer"
 )
 
 // VimMode represents the current vim submode.
@@ -32,7 +30,6 @@ func newVimState() VimState {
 
 // --- Main dispatcher ---
 
-// dispatchVimKey routes a key event through the vim state machine.
 func (m *Model) dispatchVimKey(msg tea.KeyMsg) tea.Cmd {
 	key := msg.String()
 	switch m.vimState.Mode {
@@ -51,13 +48,11 @@ func (m *Model) dispatchVimKey(msg tea.KeyMsg) tea.Cmd {
 // --- Normal mode ---
 
 func (m *Model) vimNormal(key string) tea.Cmd {
-	// Count prefix: accumulate digits
 	if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
 		m.vimState.Count += key
 		return nil
 	}
 
-	// Handle F5 toggle directly (so vim mode can be turned off from within vim)
 	if key == "f5" {
 		m.executeAction("view.toggle-vim-mode")
 		return nil
@@ -66,7 +61,6 @@ func (m *Model) vimNormal(key string) tea.Cmd {
 	count := m.parseVimCount()
 
 	switch key {
-	// Navigation
 	case "h":
 		m.vimMoveLeft(count)
 	case "j":
@@ -83,11 +77,9 @@ func (m *Model) vimNormal(key string) tea.Cmd {
 		m.cursor.Col = 0
 		m.syncGapToCursor()
 	case "$":
-		lineText := m.currentLineText()
-		m.cursor.Col = len(lineText)
+		m.cursor.Col = len([]rune(m.currentLineText()))
 		m.syncGapToCursor()
 
-	// Two-key sequences
 	case "g":
 		if m.vimState.LastOp == "g" {
 			m.cursor.SetPos(0, 0)
@@ -99,12 +91,10 @@ func (m *Model) vimNormal(key string) tea.Cmd {
 		}
 	case "G":
 		lastLine := m.buf.LineCount() - 1
-		lastLineText := m.lineText(lastLine)
-		m.cursor.SetPos(lastLine, len(lastLineText))
+		m.cursor.SetPos(lastLine, len([]rune(m.lineText(lastLine))))
 		m.syncGapToCursor()
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+		m.ensureCursorVisible()
 
-	// Insert modes: transition to VimInsert
 	case "i":
 		m.vimState.Mode = VimInsert
 	case "I":
@@ -115,36 +105,22 @@ func (m *Model) vimNormal(key string) tea.Cmd {
 		m.moveCursorRight()
 		m.vimState.Mode = VimInsert
 	case "A":
-		lineText := m.currentLineText()
-		m.cursor.Col = len(lineText)
+		m.cursor.Col = len([]rune(m.currentLineText()))
 		m.syncGapToCursor()
 		m.vimState.Mode = VimInsert
 	case "o":
-		// Open line below: go to end, insert newline, enter insert
-		m.cursor.Col = len(m.currentLineText())
-		m.syncGapToCursor()
-		m.buf.Insert('\n')
-		m.modified = true
-		m.sendDidChange()
-		m.cursor.Line++
-		m.cursor.Col = 0
-		m.syncGapToCursor()
+		m.cursor.Col = len([]rune(m.currentLineText()))
+		m.insertAtPrimary("\n", "")
 		m.vimState.Mode = VimInsert
 		return nil
 	case "O":
-		// Open line above: go to start, insert newline, move up, enter insert
+		m.cursor.Col = 0
+		m.insertAtPrimary("\n", "")
 		m.cursor.Col = 0
 		m.syncGapToCursor()
-		m.buf.Insert('\n')
-		m.modified = true
-		m.sendDidChange()
-		m.cursor.Col = 0
-		m.syncGapToCursor()
-		// Cursor stays at start of new line (which is the previous line)
 		m.vimState.Mode = VimInsert
 		return nil
 
-	// Delete
 	case "x":
 		m.vimDeleteChar(count)
 	case "d":
@@ -158,7 +134,6 @@ func (m *Model) vimNormal(key string) tea.Cmd {
 			return nil
 		}
 
-	// Yank
 	case "y":
 		if m.vimState.LastOp == "y" {
 			for i := 0; i < count; i++ {
@@ -170,28 +145,23 @@ func (m *Model) vimNormal(key string) tea.Cmd {
 			return nil
 		}
 
-	// Paste
 	case "p":
 		m.vimPasteAfter()
 	case "P":
 		m.vimPasteBefore()
 
-	// Undo
 	case "u":
 		m.undo()
 	case "ctrl+r":
 		m.redo()
 
-	// Search (reuse existing search mode)
 	case "/":
 		m.mode = ModeSearch
 
-	// Command mode
 	case ":":
 		m.vimState.Mode = VimCommand
 		m.vimState.CommandBuf = ""
 
-	// Visual mode
 	case "v":
 		m.vimState.Mode = VimVisual
 	}
@@ -203,12 +173,9 @@ func (m *Model) vimNormal(key string) tea.Cmd {
 // --- Insert mode ---
 
 func (m *Model) vimInsert(key string) tea.Cmd {
-	switch key {
-	case "esc":
+	if key == "esc" {
 		m.vimState.Mode = VimNormal
-		return nil
 	}
-	// All other keys pass through to normal key handling
 	return nil
 }
 
@@ -230,12 +197,15 @@ func (m *Model) vimCommand(key string) tea.Cmd {
 			if m.modified {
 				m.mode = ModeConfirm
 				m.confirmAction = ConfirmQuit
+				m.confirmReturnMode = ModeNormal
 			} else {
 				m.closeRequested = true
 			}
 		case "wq":
 			m.save()
-			m.closeRequested = true
+			if !m.modified {
+				m.closeRequested = true
+			}
 		case "q!":
 			m.closeRequested = true
 		}
@@ -257,12 +227,15 @@ func (m *Model) vimVisual(key string) tea.Cmd {
 	switch key {
 	case "esc":
 		m.vimState.Mode = VimNormal
+		m.clearSelection()
 	case "y":
 		m.copy()
 		m.vimState.Mode = VimNormal
+		m.clearSelection()
 	case "d":
 		m.cut()
 		m.vimState.Mode = VimNormal
+		m.clearSelection()
 	}
 	return nil
 }
@@ -319,75 +292,55 @@ func (m *Model) vimPrevWord(n int) {
 	}
 }
 
+// insertAtPrimary inserts text at the primary cursor only.
+func (m *Model) insertAtPrimary(text, group string) {
+	pos := m.cursorPos()
+	m.pushOperation(pos, "", text, group)
+	m.applyOperation(pos, "", text)
+	m.setCursorPos(pos + len([]rune(text)))
+	m.markTextChanged()
+}
+
 func (m *Model) vimDeleteChar(n int) {
-	var deleted string
-	pos := m.buf.GapPosition()
-	for i := 0; i < n; i++ {
-		r := m.buf.RuneAt(m.buf.GapPosition())
-		if r == 0 {
-			break
-		}
-		deleted += string(r)
-		m.buf.DeleteForward()
+	pos := m.cursorPos()
+	var oldText strings.Builder
+	for i := 0; i < n && pos+i < m.buf.Len(); i++ {
+		oldText.WriteRune(m.buf.RuneAt(pos + i))
 	}
-	if len(deleted) > 0 {
-		m.undoStack.Push(buffer.Operation{
-			Type: "insert",
-			Pos:  pos,
-			Text: deleted,
-		})
-		m.modified = true
-		m.sendDidChange()
+	if oldText.Len() == 0 {
+		return
 	}
+	m.pushOperation(pos, oldText.String(), "", "")
+	m.applyOperation(pos, oldText.String(), "")
+	m.setCursorPos(pos)
 	m.clampCursor()
+	m.syncGapToCursor()
+	m.markTextChanged()
 }
 
 func (m *Model) vimDeleteLine() {
 	lineStart := m.buf.LineStart(m.cursor.Line)
 	lineText := m.currentLineText()
-	lineLen := len(lineText)
-
-	// Check if there is a trailing newline after this line
-	hasNewline := false
-	if lineStart+lineLen < m.buf.Len() {
-		if m.buf.RuneAt(lineStart+lineLen) == '\n' {
-			hasNewline = true
-		}
+	textToDelete := lineText
+	if lineStart+len([]rune(lineText)) < m.buf.Len() {
+		textToDelete += "\n"
 	}
-
-	// Push undo operation for the line content (+ newline only if present)
-	undoText := lineText
-	if hasNewline {
-		undoText += "\n"
+	if textToDelete == "" {
+		return
 	}
-	m.undoStack.Push(buffer.Operation{
-		Type: "insert",
-		Pos:  lineStart,
-		Text: undoText,
-	})
-
-	// Move gap to line start
-	m.cursor.Col = 0
-	m.syncGapToCursor()
-
-	// Delete characters on this line
-	for i := 0; i < lineLen; i++ {
-		m.buf.DeleteForward()
-	}
-	// Delete the newline if present
-	if hasNewline {
-		m.buf.DeleteForward()
-	}
-
-	m.modified = true
-	m.sendDidChange()
+	m.pushOperation(lineStart, textToDelete, "", "")
+	m.applyOperation(lineStart, textToDelete, "")
+	m.setCursorPos(lineStart)
 	m.clampCursor()
-	m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+	m.syncGapToCursor()
+	m.markTextChanged()
+	m.ensureCursorVisible()
 }
 
 func (m *Model) vimYankLine() {
-	lineText := m.currentLineText()
-	m.clipboard.Copy(lineText + "\n")
+	text := m.currentLineText() + "\n"
+	m.clipboard.Copy(text)
+	m.publishToClipboard(text)
 }
 
 func (m *Model) vimPasteAfter() {
@@ -395,39 +348,16 @@ func (m *Model) vimPasteAfter() {
 		return
 	}
 	text := m.clipboard.Paste()
-	// Move cursor right one position (paste after current position)
-	if m.cursor.Col < len(m.currentLineText()) {
+	if m.cursor.Col < len([]rune(m.currentLineText())) {
 		m.cursor.Col++
 		m.syncGapToCursor()
-	} else {
-		m.cursor.Col = len(m.currentLineText())
-		m.syncGapToCursor()
 	}
-
-	m.undoStack.Push(buffer.Operation{
-		Type: "delete",
-		Pos:  m.buf.GapPosition(),
-		Text: text,
-	})
-	m.buf.InsertString(text)
-	m.modified = true
-	m.sendDidChange()
-	m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+	m.insertAtPrimary(text, "")
 }
 
 func (m *Model) vimPasteBefore() {
 	if !m.clipboard.HasText() {
 		return
 	}
-	text := m.clipboard.Paste()
-
-	m.undoStack.Push(buffer.Operation{
-		Type: "delete",
-		Pos:  m.buf.GapPosition(),
-		Text: text,
-	})
-	m.buf.InsertString(text)
-	m.modified = true
-	m.sendDidChange()
-	m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
+	m.insertAtPrimary(m.clipboard.Paste(), "")
 }

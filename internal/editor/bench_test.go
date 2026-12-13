@@ -2,9 +2,12 @@ package editor
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/alexlivre/cmdit/internal/buffer"
 )
 
 func BenchmarkBufferInsert(b *testing.B) {
@@ -66,6 +69,37 @@ func BenchmarkRenderLargeFile(b *testing.B) {
 	}
 }
 
+func BenchmarkTyping100kLines(b *testing.B) {
+	m := New()
+	m.mode = ModeNormal
+	var sb strings.Builder
+	for i := 0; i < 100000; i++ {
+		sb.WriteString("func example() { return }\n")
+	}
+	m.buf = buffer.NewBufferFromString(sb.String())
+	m.syncGapToCursor()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.handleRune([]rune{'x'})
+	}
+}
+
+func BenchmarkRender100kLines(b *testing.B) {
+	m := New()
+	m.mode = ModeNormal
+	m.viewport.Resize(120, 40)
+	var sb strings.Builder
+	for i := 0; i < 100000; i++ {
+		sb.WriteString("func example() { return 0 } // some highlighted text\n")
+	}
+	m.buf = buffer.NewBufferFromString(sb.String())
+	m.syncGapToCursor()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = m.View()
+	}
+}
+
 func BenchmarkSearchInLargeFile(b *testing.B) {
 	m := New()
 	m.mode = ModeSearch
@@ -83,6 +117,6 @@ func BenchmarkSearchInLargeFile(b *testing.B) {
 
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
-		m.doSearch()
+		m.performSearch()
 	}
 }

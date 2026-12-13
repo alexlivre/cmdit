@@ -3,19 +3,18 @@ package renderer
 
 // Viewport tracks the visible region of the text buffer.
 type Viewport struct {
-	scrollY int // First visible line
-	scrollX int // First visible column
-	width   int // Terminal width
-	height  int // Terminal height (content area)
+	scrollY   int // First visible logical line
+	scrollX   int // First visible display cell
+	scrollSub int // First visible visual row of scrollY (word wrap)
+	width     int // Terminal width
+	height    int // Terminal height (content area)
 }
 
 // NewViewport creates a viewport with the given dimensions.
 func NewViewport(width, height int) *Viewport {
 	return &Viewport{
-		scrollY: 0,
-		scrollX: 0,
-		width:   width,
-		height:  height,
+		width:  width,
+		height: height,
 	}
 }
 
@@ -27,6 +26,19 @@ func (v *Viewport) ScrollY() int {
 // ScrollX returns the current horizontal scroll position.
 func (v *Viewport) ScrollX() int {
 	return v.scrollX
+}
+
+// ScrollSubRow returns the first visible visual row of the first visible line.
+func (v *Viewport) ScrollSubRow() int {
+	return v.scrollSub
+}
+
+// SetScrollSubRow sets the first visible visual row of the first visible line.
+func (v *Viewport) SetScrollSubRow(n int) {
+	if n < 0 {
+		n = 0
+	}
+	v.scrollSub = n
 }
 
 // Width returns the viewport width.
@@ -53,20 +65,37 @@ func (v *Viewport) Resize(width, height int) {
 
 // EnsureVisible adjusts scroll so that (line, col) is visible in the viewport.
 func (v *Viewport) EnsureVisible(line, col int) {
-	if line < v.scrollY {
-		v.scrollY = line
+	v.EnsureVisibleWithMargin(line, col, 0)
+}
+
+// EnsureVisibleWithMargin adjusts scroll so that (line, col) is visible,
+// keeping margin lines above and below when the content is taller than the view.
+func (v *Viewport) EnsureVisibleWithMargin(line, col, margin int) {
+	if margin < 0 {
+		margin = 0
 	}
-	if line >= v.scrollY+v.height {
-		v.scrollY = line - v.height + 1
+	if margin*2 >= v.height {
+		margin = 0
 	}
+
+	top := v.scrollY + margin
+	bottom := v.scrollY + v.height - 1 - margin
+	if line < top {
+		v.scrollY = line - margin
+	}
+	if line > bottom {
+		v.scrollY = line - v.height + 1 + margin
+	}
+	if v.scrollY < 0 {
+		v.scrollY = 0
+	}
+	v.scrollSub = 0
+
 	if col < v.scrollX {
 		v.scrollX = col
 	}
 	if col >= v.scrollX+v.width {
 		v.scrollX = col - v.width + 1
-	}
-	if v.scrollY < 0 {
-		v.scrollY = 0
 	}
 	if v.scrollX < 0 {
 		v.scrollX = 0
@@ -79,11 +108,13 @@ func (v *Viewport) ScrollUp(n int) {
 	if v.scrollY < 0 {
 		v.scrollY = 0
 	}
+	v.scrollSub = 0
 }
 
 // ScrollDown scrolls down by n lines.
 func (v *Viewport) ScrollDown(n int) {
 	v.scrollY += n
+	v.scrollSub = 0
 }
 
 // ScrollTo sets the scroll position.
@@ -96,4 +127,5 @@ func (v *Viewport) ScrollTo(line, col int) {
 	if v.scrollX < 0 {
 		v.scrollX = 0
 	}
+	v.scrollSub = 0
 }

@@ -80,13 +80,8 @@ func TestUndo(t *testing.T) {
 	m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 
 	m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlZ})
-	if m.buf.String() != "h" {
-		t.Errorf("expected 'h' after undo, got %q", m.buf.String())
-	}
-
-	m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlZ})
 	if m.buf.String() != "" {
-		t.Errorf("expected empty after 2 undos, got %q", m.buf.String())
+		t.Errorf("expected empty after undo of the coalesced typing block, got %q", m.buf.String())
 	}
 }
 
@@ -110,10 +105,11 @@ func TestCopyPaste(t *testing.T) {
 
 	// Select all
 	m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlA})
-	// Copy
+	// Copy keeps the selection active.
 	m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlC})
 
-	// Paste
+	// Collapse the selection so paste appends instead of replacing.
+	m.handleKey(tea.KeyMsg{Type: tea.KeyEscape})
 	m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlV})
 
 	if strings.Count(m.buf.String(), "hello") != 2 {
@@ -450,8 +446,8 @@ func TestRenameUnsavedChanges(t *testing.T) {
 	if !m.modified {
 		t.Fatal("expected modified to be true")
 	}
-	if m.buf.String() != "originalx" {
-		t.Fatalf("expected buffer 'originalx', got %q", m.buf.String())
+	if m.buf.String() != "xoriginal" {
+		t.Fatalf("expected buffer 'xoriginal' (cursor starts at 0,0), got %q", m.buf.String())
 	}
 
 	newPath := filepath.Join(dir, "renamed.txt")
@@ -477,8 +473,8 @@ func TestRenameUnsavedChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new file not found: %v", err)
 	}
-	if string(data) != "originalx" {
-		t.Errorf("expected 'originalx', got %q", string(data))
+	if string(data) != "xoriginal" {
+		t.Errorf("expected 'xoriginal', got %q", string(data))
 	}
 }
 
@@ -623,7 +619,7 @@ func TestDoReplace(t *testing.T) {
 
 	m.searchQuery = "foo"
 	m.replaceQuery = "baz"
-	m.doSearch()
+	m.performSearch()
 
 	// Verify search found matches
 	if len(m.searchMatches) != 2 {
@@ -632,7 +628,7 @@ func TestDoReplace(t *testing.T) {
 
 	// Replace first
 	m.searchCurrent = 0
-	m.doReplace()
+	m.replaceCurrent()
 	if m.buf.String() != "baz bar foo" {
 		t.Errorf("expected 'baz bar foo', got %q", m.buf.String())
 	}

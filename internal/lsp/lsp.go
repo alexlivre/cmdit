@@ -209,15 +209,18 @@ type Client struct {
 
 	requestID int
 	mu        sync.Mutex
+	writeMu   sync.Mutex
 
 	ctx       context.Context
 	cancelCtx context.CancelFunc
 	cancel    context.CancelFunc // cancels ctx and unblocks I/O (closes pipes / kills process)
 	closeOnce sync.Once
+	exitOnce  sync.Once
 	done      chan struct{}
 
 	onDiagnostics func(uri string, diagnostics []Diagnostic)
 	onCompletion  func(id int, items []CompletionItem)
+	onExit        func()
 
 	pending map[int]chan Response
 }
@@ -362,6 +365,11 @@ func (c *Client) OnCompletion(handler func(id int, items []CompletionItem)) {
 	c.onCompletion = handler
 }
 
+// OnExit registers a handler called when the server process/read loop exits.
+func (c *Client) OnExit(handler func()) {
+	c.onExit = handler
+}
+
 // Shutdown sends a best-effort LSP shutdown, then force-closes pipes and the
 // process so readLoop always exits (even if the server never replies).
 func (c *Client) Shutdown() error {
@@ -470,6 +478,9 @@ func (c *Client) writeMessage(msg interface{}) error {
 		return err
 	}
 
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
 	header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(data))
 	if _, err := c.stdin.Write([]byte(header)); err != nil {
 		return err
@@ -483,6 +494,11 @@ func (c *Client) writeMessage(msg interface{}) error {
 // readLoop continuously reads messages from the server.
 func (c *Client) readLoop() {
 	defer close(c.done)
+	defer func() {
+		if c.onExit != nil {
+			c.exitOnce.Do(c.onExit)
+		}
+	}()
 	for {
 		select {
 		case <-c.ctx.Done():

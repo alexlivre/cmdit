@@ -1,13 +1,17 @@
 package editor
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
-	"unicode/utf8"
+
+	"github.com/mattn/go-isatty"
 
 	"github.com/alexlivre/cmdit/internal/buffer"
+	"github.com/alexlivre/cmdit/internal/clipboard"
 	"github.com/alexlivre/cmdit/internal/fileio"
 	"github.com/alexlivre/cmdit/internal/highlight"
 )
@@ -26,6 +30,9 @@ func (m *Model) executeAction(id string) {
 		if m.modified {
 			m.mode = ModeConfirm
 			m.confirmAction = ConfirmQuit
+			m.confirmReturnMode = ModeNormal
+		} else {
+			m.closeRequested = true
 		}
 	case "edit.undo":
 		m.undo()
@@ -40,15 +47,20 @@ func (m *Model) executeAction(id string) {
 	case "edit.select-all":
 		m.selStart = 0
 		m.selEnd = m.buf.Len()
+		m.selAnchor = 0
 	case "search.find":
 		m.mode = ModeSearch
 		m.searchQuery = ""
 		m.searchMatches = nil
+		m.searchFocus = SearchFocusFind
 	case "search.replace":
 		m.mode = ModeReplace
 		m.searchQuery = ""
 		m.replaceQuery = ""
 		m.searchMatches = nil
+		m.searchFocus = SearchFocusFind
+	case "search.replace-all":
+		m.replaceAll()
 	case "file.rename":
 		m.enterRename()
 	case "view.go-line":
@@ -60,6 +72,7 @@ func (m *Model) executeAction(id string) {
 		}
 	case "view.toggle-vim-mode":
 		m.config.VimMode = !m.config.VimMode
+		m.vimState = newVimState()
 		if err := SaveConfig(m.config); err != nil {
 			logError(err, "save config toggle-vim-mode")
 		}
@@ -78,6 +91,8 @@ func (m *Model) executeAction(id string) {
 		}
 	case "view.toggle-word-wrap":
 		m.config.WordWrap = !m.config.WordWrap
+		m.viewport.SetScrollSubRow(0)
+		m.ensureCursorVisible()
 		if err := SaveConfig(m.config); err != nil {
 			logError(err, "save config toggle-word-wrap")
 		}
@@ -97,225 +112,200 @@ func (m *Model) executeAction(id string) {
 // --- File operations ---
 
 func (m *Model) save() {
-	if m.filename == "" {
-		m.enterSaveAs()
-		return
-	}
-	if err := fileio.Save(m.filename, m.buf); err != nil {
-		m.showError(fmt.Sprintf("Save error: %v", err))
-		return
-	}
-	m.modified = false
-
-	if m.config.FormatOnSave {
-		before := m.buf.String()
-		m.applyFormat()
-		if m.buf.String() != before {
-			if err := fileio.Save(m.filename, m.buf); err != nil {
-				m.showError(fmt.Sprintf("Format save error: %v", err))
-				m.modified = true
-			}
-		}
-	}
+	m.saveTo(m.filename, false, false)
 }
 
-func (m *Model) openFile(path string) {
-	// Sanitize path to prevent traversal
-	path = filepath.Clean(path)
+func (m *Model) autoSave() {
+	m.saveTo(m.filename, false, true)
+}
 
-	// Stop any existing LSP
-	m.stopLSP()
-
-	b, err := fileio.Load(path)
-	if err != nil {
-		return
+// saveTo writes the buffer to path. On success it updates filename, metadata,
+// the save point and recent files. It returns false when the file was not
+// written.
+func (m *Model) saveTo(path string, overwriteExternal, auto bool) bool {
+	if path == "" {
+		if !auto {
+			m.enterSaveAs()
+		}
+		return false
 	}
-	m.buf = b
+
+	if m.config.FormatOnSave {
+		if err := m.applyFormat(); err != nil {
+			logError(err, "format on save")
+		}
+	}
+
+	meta := m.docMeta
+	if path != m.filename {
+		meta = fileio.Meta{EOL: fileio.LF}
+	}
+	newMeta, err := fileio.SaveDocument(path, m.buf, meta, fileio.SaveOptions{
+		OverwriteExternal: overwriteExternal,
+	})
+	if err != nil {
+		if errors.Is(err, fileio.ErrFileChangedExternally) {
+			if auto {
+				m.showError("File changed on disk; autosave skipped")
+				return false
+			}
+			m.pendingSavePath = path
+			m.confirmReturnMode = ModeNormal
+			if m.mode == ModeSaveAs {
+				m.confirmReturnMode = ModeSaveAs
+			}
+			m.mode = ModeConfirm
+			m.confirmAction = ConfirmOverwrite
+			return false
+		}
+		m.showError(fmt.Sprintf("Save error: %v", err))
+		m.modified = m.modifiedNow()
+		return false
+	}
+
+	m.filename = path
+	m.docMeta = newMeta
+	m.language = highlight.DetectLanguage(path)
+	m.savedID = m.undoStack.CurrentID()
+	m.undoStack.BreakGroup()
+	m.modified = false
+	m.addRecentFile(path)
+	if m.mode == ModeSaveAs {
+		m.mode = ModeNormal
+	}
+	return true
+}
+
+// openFile loads path into this editor. On error the current buffer is kept.
+func (m *Model) openFile(path string) bool {
+	path = filepath.Clean(path)
+	doc, err := fileio.LoadDocument(path)
+	if err != nil {
+		m.showError(fmt.Sprintf("Open error: %v", err))
+		return false
+	}
+
+	m.StopLSP()
+	m.buf = doc.Buffer
+	m.docMeta = doc.Meta
 	m.filename = path
 	m.language = highlight.DetectLanguage(path)
 	m.modified = false
-	m.mode = ModeNormal
+	m.undoStack.Clear()
+	m.savedID = 0
+	m.clearSelection()
+	m.clearExtraCursors()
 	m.cursor.SetPos(0, 0)
 	m.syncGapToCursor()
+	m.mode = ModeNormal
+	m.invalidateSearchIndex()
 	m.addRecentFile(path)
-
-	// Start LSP for supported languages
-	m.startLSP()
-}
-
-// --- Undo/Redo ---
-
-func (m *Model) undo() {
-	ops, ok := m.undoStack.Undo()
-	if !ok {
-		return
-	}
-	for _, op := range ops {
-		m.moveGapTo(op.Pos)
-		switch op.Type {
-		case "insert":
-			m.buf.InsertString(op.Text)
-		case "delete":
-			for i := 0; i < utf8.RuneCountInString(op.Text); i++ {
-				m.buf.DeleteForward()
-			}
-		}
-	}
-	m.modified = true
-	m.cursor.Line, m.cursor.Col = m.buf.LineCol(m.buf.GapPosition())
-	m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
-	m.sendDidChange()
-}
-
-func (m *Model) redo() {
-	ops, ok := m.undoStack.Redo()
-	if !ok {
-		return
-	}
-	for _, op := range ops {
-		m.moveGapTo(op.Pos)
-		switch op.Type {
-		case "insert":
-			for i := 0; i < utf8.RuneCountInString(op.Text); i++ {
-				m.buf.DeleteForward()
-			}
-		case "delete":
-			m.buf.InsertString(op.Text)
-		}
-	}
-	m.modified = true
-	m.cursor.Line, m.cursor.Col = m.buf.LineCol(m.buf.GapPosition())
-	m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
-	m.sendDidChange()
+	m.lspNeedsStart = true
+	m.lspDead = false
+	return true
 }
 
 // --- Clipboard ---
 
 func (m *Model) copy() {
+	text := m.currentLineText()
 	if m.hasSelection() {
-		text := m.getSelectedText()
-		m.clipboard.Copy(text)
-	} else {
-		text := m.currentLineText()
-		m.clipboard.Copy(text)
+		text = m.getSelectedText()
 	}
-	m.selStart = -1
-	m.selEnd = -1
+	m.clipboard.Copy(text)
+	m.publishToClipboard(text)
 }
 
 func (m *Model) cut() {
 	if m.hasSelection() {
 		m.copy()
 		m.deleteSelection()
-	} else {
-		m.clipboard.Copy(m.currentLineText())
-		lineStart := m.buf.LineStart(m.cursor.Line)
-		lineEnd := m.buf.LineStart(m.cursor.Line + 1)
-		var sb strings.Builder
-		for i := lineStart; i < lineEnd && i < m.buf.Len(); i++ {
-			sb.WriteRune(m.buf.RuneAt(i))
-		}
-		m.undoStack.Push(buffer.Operation{
-			Type: "insert",
-			Pos:  lineStart,
-			Text: sb.String(),
-		})
-		m.moveGapTo(lineStart)
-		for i := lineStart; i < lineEnd && m.buf.GapPosition() < m.buf.Len(); i++ {
-			m.buf.DeleteForward()
-		}
-		m.modified = true
+		return
 	}
+
+	lineStart := m.buf.LineStart(m.cursor.Line)
+	lineText := m.currentLineText()
+	textToDelete := lineText
+	if lineStart+len([]rune(lineText)) < m.buf.Len() {
+		textToDelete += "\n"
+	}
+	m.clipboard.Copy(lineText)
+	m.publishToClipboard(lineText)
+	if textToDelete == "" {
+		return
+	}
+	m.pushOperation(lineStart, textToDelete, "", "")
+	m.applyOperation(lineStart, textToDelete, "")
+	m.setCursorPos(lineStart)
+	m.markTextChanged()
 }
 
 func (m *Model) paste() {
-	if m.clipboard.HasText() {
-		text := m.clipboard.Paste()
-		m.undoStack.Push(buffer.Operation{
-			Type: "delete",
-			Pos:  m.buf.GapPosition(),
-			Text: text,
-		})
-		m.buf.InsertString(text)
-		m.cursor.Col += utf8.RuneCountInString(text)
-		m.modified = true
-		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
-	}
-}
-
-// --- Selection ---
-
-func (m *Model) hasSelection() bool {
-	return m.selStart >= 0 && m.selEnd >= 0 && m.selStart != m.selEnd
-}
-
-func (m *Model) getSelectedText() string {
-	if !m.hasSelection() {
-		return ""
-	}
-	start := m.selStart
-	end := m.selEnd
-	if start > end {
-		start, end = end, start
-	}
-	var sb strings.Builder
-	sb.Grow(end - start)
-	for i := start; i < end; i++ {
-		sb.WriteRune(m.buf.RuneAt(i))
-	}
-	return sb.String()
-}
-
-func (m *Model) clearSelection() {
-	m.selStart = -1
-	m.selEnd = -1
-	m.selecting = false
-}
-
-func (m *Model) deleteSelection() {
-	if !m.hasSelection() {
+	if !m.clipboard.HasText() {
 		return
 	}
-	text := m.getSelectedText()
-	m.undoStack.Push(buffer.Operation{
-		Type: "insert",
-		Pos:  m.selStart,
-		Text: text,
-	})
-
-	start := m.selStart
-	end := m.selEnd
-	if start > end {
-		start, end = end, start
+	text := m.clipboard.Paste()
+	if m.hasSelection() {
+		m.replaceSelection(text)
+		return
 	}
+	m.insertTextAtAllCursors(text, "")
+}
 
-	m.moveGapTo(start)
-	for i := 0; i < end-start; i++ {
-		m.buf.DeleteForward()
+func (m *Model) publishToClipboard(text string) {
+	if !m.config.Osc52Enabled || text == "" {
+		return
 	}
-	m.selStart = -1
-	m.selEnd = -1
-	m.modified = true
+	if !isatty.IsTerminal(os.Stderr.Fd()) {
+		return
+	}
+	pub := clipboard.OSC52Publisher{MaxBytes: m.config.Osc52MaxBytes, W: os.Stderr}
+	if err := pub.Publish(text); err != nil {
+		if errors.Is(err, clipboard.ErrTooLarge) {
+			m.showError("copied internally (exceeds OSC52 limit)")
+			return
+		}
+		logError(err, "osc52 publish")
+	}
 }
 
 // --- Search ---
 
-func (m *Model) doSearch() {
+func (m *Model) invalidateSearchIndex() {
+	m.searchIndex = nil
+	m.searchDirty = true
+	m.searchMatches = nil
+	m.searchCurrent = 0
+}
+
+func (m *Model) ensureSearchIndex() {
+	if !m.searchDirty && m.searchIndex != nil {
+		return
+	}
+	m.searchIndex = []rune(m.buf.String())
+	m.searchDirty = false
+}
+
+func (m *Model) searchLiveAvailable() bool {
+	return m.buf.Len() <= liveSearchRuneLimit
+}
+
+func (m *Model) performSearch() {
+	m.searchMatches = nil
+	m.searchCurrent = 0
 	if m.searchQuery == "" {
 		return
 	}
-	m.lastSearch = m.searchQuery
+	m.ensureSearchIndex()
 
-	// Search in rune-space so match indices are logical rune indices
-	// (RuneAt/navigation work in runes, not bytes).
-	contentRunes := []rune(m.buf.String())
-	queryRunes := []rune(strings.ToLower(m.searchQuery))
-
-	m.searchMatches = nil
-	for i := 0; i+len(queryRunes) <= len(contentRunes); i++ {
+	query := []rune(strings.ToLower(m.searchQuery))
+	if len(query) == 0 {
+		return
+	}
+	for i := 0; i+len(query) <= len(m.searchIndex); i++ {
 		match := true
-		for j := 0; j < len(queryRunes); j++ {
-			if unicode.ToLower(contentRunes[i+j]) != queryRunes[j] {
+		for j := range query {
+			if unicode.ToLower(m.searchIndex[i+j]) != query[j] {
 				match = false
 				break
 			}
@@ -324,25 +314,88 @@ func (m *Model) doSearch() {
 			m.searchMatches = append(m.searchMatches, i)
 		}
 	}
-	m.searchCurrent = 0
 }
 
-func (m *Model) doReplace() {
-	if len(m.searchMatches) == 0 || m.replaceQuery == "" {
+func (m *Model) refreshLiveSearch() {
+	if m.searchLiveAvailable() {
+		m.performSearch()
+	} else {
+		m.searchMatches = nil
+	}
+}
+
+func (m *Model) searchNext(dir int) {
+	if len(m.searchMatches) == 0 {
+		m.performSearch()
+	}
+	if len(m.searchMatches) == 0 {
+		return
+	}
+	n := len(m.searchMatches)
+	m.searchCurrent = (m.searchCurrent + dir) % n
+	if m.searchCurrent < 0 {
+		m.searchCurrent += n
+	}
+	m.navigateToMatch(m.searchCurrent)
+}
+
+func (m *Model) navigateToMatch(index int) {
+	if index < 0 || index >= len(m.searchMatches) {
+		return
+	}
+	m.searchCurrent = index
+	pos := m.searchMatches[index]
+	m.undoStack.BreakGroup()
+	m.setCursorPos(pos)
+	m.syncGapToCursor()
+	m.ensureCursorVisible()
+}
+
+func (m *Model) replaceCurrent() {
+	if m.searchQuery == "" || len(m.searchMatches) == 0 {
+		return
+	}
+	pos := m.searchMatches[m.searchCurrent]
+	matchLen := len([]rune(m.searchQuery))
+	oldText := m.textRange(pos, pos+matchLen)
+	m.pushOperation(pos, oldText, m.replaceQuery, "")
+	m.applyOperation(pos, oldText, m.replaceQuery)
+	m.setCursorPos(pos + len([]rune(m.replaceQuery)))
+	m.markTextChanged()
+
+	m.performSearch()
+	next := 0
+	for i, p := range m.searchMatches {
+		if p >= m.cursorPos() {
+			next = i
+			break
+		}
+	}
+	if len(m.searchMatches) > 0 {
+		m.navigateToMatch(next)
+	}
+}
+
+func (m *Model) replaceAll() {
+	if m.searchQuery == "" {
+		return
+	}
+	m.performSearch()
+	if len(m.searchMatches) == 0 {
 		return
 	}
 
-	pos := m.searchMatches[m.searchCurrent]
-	m.undoStack.PushComposite([]buffer.Operation{
-		{Type: "insert", Pos: pos, Text: m.searchQuery},
-		{Type: "delete", Pos: pos, Text: m.replaceQuery},
-	})
-	m.moveGapTo(pos)
-	for i := 0; i < utf8.RuneCountInString(m.searchQuery); i++ {
-		m.buf.DeleteForward()
+	matchLen := len([]rune(m.searchQuery))
+	var ops []buffer.Operation
+	for i := len(m.searchMatches) - 1; i >= 0; i-- {
+		pos := m.searchMatches[i]
+		oldText := m.textRange(pos, pos+matchLen)
+		m.applyOperation(pos, oldText, m.replaceQuery)
+		ops = append(ops, buffer.Operation{Pos: pos, Old: oldText, New: m.replaceQuery})
 	}
-	m.buf.InsertString(m.replaceQuery)
-	m.modified = true
-
-	m.doSearch()
+	m.undoStack.PushComposite(ops)
+	m.setCursorPos(m.searchMatches[0])
+	m.clearSelection()
+	m.markTextChanged()
+	m.performSearch()
 }

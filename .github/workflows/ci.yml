@@ -9,27 +9,32 @@ on:
 jobs:
   test:
     name: Test on ${{ matrix.os }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        go-version: ['1.22', '1.23', '1.24']
         os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Go ${{ matrix.go-version }}
+      - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: ${{ matrix.go-version }}
+          go-version-file: go.mod
+          cache: true
 
       - name: Download dependencies
         run: go mod download
 
-      - name: Run tests
+      - name: Run tests (race on Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
         run: go test ./... -v -race -cover
+
+      - name: Run tests
+        if: matrix.os != 'ubuntu-latest'
+        run: go test ./... -v -cover
 
       - name: Run go vet
         run: go vet ./...
@@ -50,7 +55,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
+          cache: true
 
       - name: Download dependencies
         run: go mod download
@@ -76,7 +82,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
+          cache: true
 
       - name: Build Linux
         run: GOOS=linux GOARCH=amd64 go build -o bin/cmdit-linux-amd64 ./cmd/cmdit
@@ -107,9 +114,10 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
+          cache: true
 
-      - name: Run go fmt check
+      - name: Run gofmt check
         run: |
           if [ "$(gofmt -l .)" != "" ]; then
             echo "Formatting issues found:"
@@ -119,3 +127,6 @@ jobs:
 
       - name: Run go vet
         run: go vet ./...
+
+      - name: Run go build
+        run: go build ./...

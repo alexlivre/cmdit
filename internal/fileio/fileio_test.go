@@ -1,169 +1,299 @@
 package fileio
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/alexlivre/cmdit/internal/buffer"
 )
 
-func TestSaveAndLoadRoundtrip(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "test.txt")
-
-	buf := newTestBuffer()
-	if err := Save(path, buf); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-
-	loaded, err := Load(path)
+func TestLoadDocumentRoundtripLF(t *testing.T) {
+	path := writeTemp(t, "a.txt", []byte("hello\nworld\n"))
+	doc, err := LoadDocument(path)
 	if err != nil {
-		t.Fatalf("Load failed: %v", err)
+		t.Fatalf("LoadDocument: %v", err)
 	}
-
-	if loaded.String() != buf.String() {
-		t.Errorf("roundtrip mismatch:\n  expected: %q\n  got:      %q", buf.String(), loaded.String())
+	if doc.Buffer.String() != "hello\nworld\n" {
+		t.Fatalf("buffer = %q", doc.Buffer.String())
 	}
+	if doc.Meta.EOL != LF || doc.Meta.BOM {
+		t.Fatalf("unexpected meta: %+v", doc.Meta)
+	}
+	if _, err := SaveDocument(path, doc.Buffer, doc.Meta, SaveOptions{}); err != nil {
+		t.Fatalf("SaveDocument: %v", err)
+	}
+	assertBytes(t, path, []byte("hello\nworld\n"))
 }
 
-func TestLoadNonExistentFile(t *testing.T) {
-	_, err := Load("/nonexistent/file.txt")
-	if err == nil {
-		t.Error("expected error for nonexistent file")
-	}
-}
-
-func TestSaveAndLoadUTF8(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "utf8.txt")
-
-	content := "olá, mundo! こんにちは"
-	buf := newTestBufferWithString(content)
-	if err := Save(path, buf); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-
-	loaded, err := Load(path)
+func TestLoadDocumentRoundtripCRLF(t *testing.T) {
+	original := []byte("hello\r\nworld\r\n")
+	path := writeTemp(t, "crlf.txt", original)
+	doc, err := LoadDocument(path)
 	if err != nil {
-		t.Fatalf("Load failed: %v", err)
+		t.Fatalf("LoadDocument: %v", err)
 	}
+	if doc.Buffer.String() != "hello\nworld\n" {
+		t.Fatalf("buffer = %q", doc.Buffer.String())
+	}
+	if doc.Meta.EOL != CRLF {
+		t.Fatalf("EOL = %q, want CRLF", doc.Meta.EOL)
+	}
+	if _, err := SaveDocument(path, doc.Buffer, doc.Meta, SaveOptions{}); err != nil {
+		t.Fatalf("SaveDocument: %v", err)
+	}
+	assertBytes(t, path, original)
+}
 
-	if loaded.String() != content {
-		t.Errorf("UTF-8 roundtrip mismatch:\n  expected: %q\n  got:      %q", content, loaded.String())
+func TestLoadDocumentRoundtripBOM(t *testing.T) {
+	original := []byte{0xEF, 0xBB, 0xBF, 'o', 'l', 'a', '\n'}
+	path := writeTemp(t, "bom.txt", original)
+	doc, err := LoadDocument(path)
+	if err != nil {
+		t.Fatalf("LoadDocument: %v", err)
+	}
+	if !doc.Meta.BOM {
+		t.Fatal("BOM not detected")
+	}
+	if doc.Buffer.String() != "ola\n" {
+		t.Fatalf("buffer = %q", doc.Buffer.String())
+	}
+	if _, err := SaveDocument(path, doc.Buffer, doc.Meta, SaveOptions{}); err != nil {
+		t.Fatalf("SaveDocument: %v", err)
+	}
+	assertBytes(t, path, original)
+}
+
+func TestSaveDocumentPreservesMissingFinalNewline(t *testing.T) {
+	path := writeTemp(t, "nonl.txt", []byte("hello"))
+	doc, err := LoadDocument(path)
+	if err != nil {
+		t.Fatalf("LoadDocument: %v", err)
+	}
+	if _, err := SaveDocument(path, doc.Buffer, doc.Meta, SaveOptions{}); err != nil {
+		t.Fatalf("SaveDocument: %v", err)
+	}
+	assertBytes(t, path, []byte("hello"))
+}
+
+func TestLoadDocumentNormalizesMixedEOL(t *testing.T) {
+	path := writeTemp(t, "mixed.txt", []byte("a\r\nb\nc\rd"))
+	doc, err := LoadDocument(path)
+	if err != nil {
+		t.Fatalf("LoadDocument: %v", err)
+	}
+	if got := doc.Buffer.String(); got != "a\nb\nc\nd" {
+		t.Fatalf("buffer = %q", got)
 	}
 }
 
-func TestSaveFilePermissions(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "perms.txt")
-
-	buf := newTestBuffer()
-	if err := Save(path, buf); err != nil {
-		t.Fatalf("Save failed: %v", err)
+func TestLoadDocumentRejectsBinary(t *testing.T) {
+	path := writeTemp(t, "bin.dat", []byte("abc\x00def"))
+	if _, err := LoadDocument(path); !errors.Is(err, ErrBinary) {
+		t.Fatalf("err = %v, want ErrBinary", err)
 	}
+}
 
+func TestLoadDocumentRejectsInvalidUTF8(t *testing.T) {
+	path := writeTemp(t, "invalid.txt", []byte{0xff, 0xfe, 'a'})
+	if _, err := LoadDocument(path); !errors.Is(err, ErrBinary) {
+		t.Fatalf("err = %v, want ErrBinary", err)
+	}
+}
+
+func TestLoadDocumentMissingFile(t *testing.T) {
+	if _, err := LoadDocument(filepath.Join(t.TempDir(), "nope.txt")); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestSaveDocumentNewFileMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "new.txt")
+	meta, err := SaveDocument(path, buffer.NewBufferFromString("x"), Meta{EOL: LF}, SaveOptions{})
+	if err != nil {
+		t.Fatalf("SaveDocument: %v", err)
+	}
+	if meta.Size == 0 {
+		t.Fatal("meta.Size should be set after save")
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0644 {
+			t.Fatalf("mode = %o, want 0644", info.Mode().Perm())
+		}
+	}
+}
+
+func TestSaveDocumentPreservesMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("posix permissions")
+	}
+	path := writeTemp(t, "mode.txt", []byte("x"))
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := LoadDocument(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveDocument(path, doc.Buffer, doc.Meta, SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
-		t.Fatalf("Stat failed: %v", err)
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("mode = %o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestSaveDocumentDetectsExternalChange(t *testing.T) {
+	path := writeTemp(t, "external.txt", []byte("original"))
+	doc, err := LoadDocument(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("changed elsewhere"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	changed := doc.Meta.ModTime.Add(2 * time.Second)
+	if err := os.Chtimes(path, changed, changed); err != nil {
+		t.Fatal(err)
 	}
 
-	// On Windows, file permissions work differently; check file exists instead.
-	perm := info.Mode().Perm()
-	if perm != 0644 && perm != 0666 {
-		t.Errorf("unexpected permissions: got %o", perm)
+	if _, err := SaveDocument(path, buffer.NewBufferFromString("mine"), doc.Meta, SaveOptions{}); !errors.Is(err, ErrFileChangedExternally) {
+		t.Fatalf("err = %v, want ErrFileChangedExternally", err)
 	}
+	assertBytes(t, path, []byte("changed elsewhere"))
+
+	if _, err := SaveDocument(path, buffer.NewBufferFromString("mine"), doc.Meta, SaveOptions{OverwriteExternal: true}); err != nil {
+		t.Fatalf("overwrite: %v", err)
+	}
+	assertBytes(t, path, []byte("mine"))
+}
+
+func TestSaveDocumentDetectsDeletedFile(t *testing.T) {
+	path := writeTemp(t, "deleted.txt", []byte("original"))
+	doc, err := LoadDocument(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveDocument(path, doc.Buffer, doc.Meta, SaveOptions{}); !errors.Is(err, ErrFileChangedExternally) {
+		t.Fatalf("err = %v, want ErrFileChangedExternally", err)
+	}
+}
+
+func TestSaveAsExistingFileRequiresOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "exists.txt")
+	if err := os.WriteFile(path, []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveDocument(path, buffer.NewBufferFromString("new"), Meta{EOL: LF}, SaveOptions{}); !errors.Is(err, ErrFileChangedExternally) {
+		t.Fatalf("err = %v, want ErrFileChangedExternally", err)
+	}
+	assertBytes(t, path, []byte("old"))
+	if _, err := SaveDocument(path, buffer.NewBufferFromString("new"), Meta{EOL: LF}, SaveOptions{OverwriteExternal: true}); err != nil {
+		t.Fatalf("overwrite: %v", err)
+	}
+	assertBytes(t, path, []byte("new"))
+}
+
+func TestSaveDocumentReadOnlyDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows directory permissions are not enforced this way")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file.txt")
+	if err := os.WriteFile(path, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := LoadDocument(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0755) })
+	if _, err := SaveDocument(path, buffer.NewBufferFromString("y"), doc.Meta, SaveOptions{OverwriteExternal: true}); err == nil {
+		t.Fatal("expected write error")
+	}
+	assertBytes(t, path, []byte("x"))
+}
+
+func TestSaveAndLoadCompatWrappers(t *testing.T) {
+	path := writeTemp(t, "compat.txt", []byte("hello\n"))
+	buf, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if buf.String() != "hello\n" {
+		t.Fatalf("buffer = %q", buf.String())
+	}
+	if err := Save(path, buffer.NewBufferFromString("bye\n")); err != nil {
+		t.Fatal(err)
+	}
+	assertBytes(t, path, []byte("bye\n"))
 }
 
 func TestRenameSuccess(t *testing.T) {
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "old.txt")
 	newPath := filepath.Join(dir, "new.txt")
-
-	content := "hello\nworld\n"
-	if err := os.WriteFile(oldPath, []byte(content), 0644); err != nil {
-		t.Fatalf("failed to create test file: %v", err)
+	if err := os.WriteFile(oldPath, []byte("hello\n"), 0644); err != nil {
+		t.Fatal(err)
 	}
-
 	if err := Rename(oldPath, newPath); err != nil {
-		t.Fatalf("Rename failed: %v", err)
+		t.Fatal(err)
 	}
-
-	// Old file should not exist
 	if _, err := os.Stat(oldPath); err == nil {
-		t.Error("old file still exists after rename")
+		t.Fatal("old file still exists")
 	}
-
-	// New file should exist with same content
-	data, err := os.ReadFile(newPath)
-	if err != nil {
-		t.Fatalf("new file not found: %v", err)
-	}
-	if string(data) != content {
-		t.Errorf("content mismatch:\n  expected: %q\n  got:      %q", content, string(data))
-	}
+	assertBytes(t, newPath, []byte("hello\n"))
 }
 
 func TestRenameSourceNotFound(t *testing.T) {
-	dir := t.TempDir()
-	oldPath := filepath.Join(dir, "nonexistent.txt")
-	newPath := filepath.Join(dir, "new.txt")
-
-	err := Rename(oldPath, newPath)
-	if err == nil {
-		t.Error("expected error for nonexistent source")
+	if err := Rename(filepath.Join(t.TempDir(), "none"), filepath.Join(t.TempDir(), "new")); err == nil {
+		t.Fatal("expected error")
 	}
 }
 
 func TestRenameEmptyName(t *testing.T) {
-	dir := t.TempDir()
-	oldPath := filepath.Join(dir, "old.txt")
-
-	// Create file first
-	if err := os.WriteFile(oldPath, []byte("test"), 0644); err != nil {
-		t.Fatalf("failed to create test file: %v", err)
-	}
-
-	err := Rename(oldPath, "")
-	if err == nil {
-		t.Error("expected error for empty destination name")
+	path := writeTemp(t, "old.txt", []byte("x"))
+	if err := Rename(path, ""); err == nil {
+		t.Fatal("expected error")
 	}
 }
 
-func TestRenameDestinationExists(t *testing.T) {
-	dir := t.TempDir()
-	oldPath := filepath.Join(dir, "old.txt")
-	existingPath := filepath.Join(dir, "existing.txt")
-
-	if err := os.WriteFile(oldPath, []byte("old content"), 0644); err != nil {
-		t.Fatalf("failed to create old file: %v", err)
+func writeTemp(t *testing.T, name string, data []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.WriteFile(existingPath, []byte("existing content"), 0644); err != nil {
-		t.Fatalf("failed to create existing file: %v", err)
-	}
+	return path
+}
 
-	err := Rename(oldPath, existingPath)
-	// On Windows: error (file exists)
-	// On Unix: success (silent overwrite)
+func assertBytes(t *testing.T, path string, want []byte) {
+	t.Helper()
+	got, err := os.ReadFile(path)
 	if err != nil {
-		// Windows behavior — acceptable
-		t.Logf("Rename to existing file returned error (expected on Windows): %v", err)
-	} else {
-		// Unix behavior — verify overwrite
-		data, err := os.ReadFile(existingPath)
-		if err != nil {
-			t.Fatalf("existing file not found after overwrite: %v", err)
-		}
-		if string(data) != "old content" {
-			t.Errorf("content mismatch after overwrite:\n  expected: %q\n  got:      %q", "old content", string(data))
-		}
+		t.Fatal(err)
 	}
-}
-
-func newTestBuffer() *buffer.Buffer {
-	return newTestBufferWithString("hello\nworld\n")
-}
-
-func newTestBufferWithString(s string) *buffer.Buffer {
-	return buffer.NewBufferFromString(s)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("%s bytes = %q, want %q", filepath.Base(path), got, want)
+	}
 }

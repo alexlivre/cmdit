@@ -3,92 +3,237 @@ package editor
 import (
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/alexlivre/cmdit/internal/lsp"
 )
 
-// startLSP starts an LSP server for the current file's language.
-func (m *Model) startLSP() {
-	if m.filename == "" || m.language == "" {
-		return
-	}
+type lspStartedMsg struct {
+	client *lsp.Client
+	path   string
+	err    error
+}
 
-	var serverCmd string
-	var args []string
+type lspFlushMsg struct{}
 
-	switch strings.ToLower(m.language) {
-	case "go":
-		serverCmd = "gopls"
-	case "python":
-		serverCmd = "pyright-langserver"
-		args = []string{"--stdio"}
-	case "rust":
-		serverCmd = "rust-analyzer"
-	case "typescript", "javascript":
-		serverCmd = "typescript-language-server"
-		args = []string{"--stdio"}
-	default:
-		return
-	}
-
-	// Check if server is installed
-	if _, err := exec.LookPath(serverCmd); err != nil {
-		return
-	}
-
-	client, err := lsp.NewClient(serverCmd, args...)
-	if err != nil {
-		return
-	}
-
-	m.lspClient = client
-	m.lspVersion = 0
-	m.diagnostics = make(map[int][]lsp.Diagnostic)
-
-	// Register diagnostics handler
-	client.OnDiagnostics(func(uri string, diagnostics []lsp.Diagnostic) {
-		m.lspDiagnosticsMu.Lock()
-		defer m.lspDiagnosticsMu.Unlock()
-
-		m.diagnostics = make(map[int][]lsp.Diagnostic)
-		for _, d := range diagnostics {
-			line := d.Range.Start.Line
-			m.diagnostics[line] = append(m.diagnostics[line], d)
-		}
+func lspTickCmd() tea.Cmd {
+	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg {
+		return lspFlushMsg{}
 	})
+}
 
-	// Get the project root
-	rootURI := filepath.Dir(m.filename)
-	rootURI = "file:///" + filepath.ToSlash(rootURI)
+// StartLSPCmd starts the language server asynchronously so the first frame is
+// never blocked by initialize.
+func (m *Model) StartLSPCmd() tea.Cmd {
+	if !m.config.LSPEnabled || m.filename == "" {
+		return nil
+	}
+	serverCmd, args, languageID, ok := lspCommandFor(m.language)
+	if !ok {
+		return nil
+	}
 
-	_, err = client.Initialize(rootURI)
-	if err != nil {
-		client.Shutdown()
-		m.lspClient = nil
+	path := m.filename
+	text := m.buf.String()
+	uri := fileURI(path)
+	rootURI := fileURI(filepath.Dir(path))
+
+	return func() tea.Msg {
+		if _, err := exec.LookPath(serverCmd); err != nil {
+			return lspStartedMsg{}
+		}
+
+		client, err := lsp.NewClient(serverCmd, args...)
+		if err != nil {
+			return lspStartedMsg{err: err}
+		}
+
+		client.OnDiagnostics(func(diagURI string, diagnostics []lsp.Diagnostic) {
+			m.applyDiagnostics(client, uri, diagURI, diagnostics)
+		})
+		client.OnExit(func() {
+			m.lspDiagnosticsMu.Lock()
+			defer m.lspDiagnosticsMu.Unlock()
+			if m.lspClient == client {
+				m.lspDead = true
+				m.diagnostics = nil
+			}
+		})
+
+		if _, err := client.Initialize(rootURI); err != nil {
+			client.Shutdown()
+			return lspStartedMsg{err: err}
+		}
+		if err := client.DidOpen(uri, languageID, text); err != nil {
+			client.Shutdown()
+			return lspStartedMsg{err: err}
+		}
+		return lspStartedMsg{client: client, path: path}
+	}
+}
+
+// applyDiagnostics stores diagnostics only when they belong to this editor's
+// client and file URI.
+func (m *Model) applyDiagnostics(client *lsp.Client, expectedURI, diagURI string, diagnostics []lsp.Diagnostic) {
+	m.lspDiagnosticsMu.Lock()
+	defer m.lspDiagnosticsMu.Unlock()
+	if m.lspClient != client || m.lspDead {
+		return
+	}
+	if normalizeURI(diagURI) != normalizeURI(expectedURI) {
+		return
+	}
+	m.diagnostics = make(map[int][]lsp.Diagnostic)
+	for _, d := range diagnostics {
+		line := d.Range.Start.Line
+		m.diagnostics[line] = append(m.diagnostics[line], d)
+	}
+}
+
+func (m *Model) handleLSPStarted(msg lspStartedMsg) {
+	if msg.client == nil {
+		if msg.err != nil {
+			logError(msg.err, "lsp start")
+		}
+		return
+	}
+	if msg.path != m.filename {
+		_ = msg.client.Shutdown()
 		return
 	}
 
-	// Send didOpen
-	uri := "file:///" + filepath.ToSlash(m.filename)
-	client.DidOpen(uri, m.language, m.buf.String())
+	m.lspDiagnosticsMu.Lock()
+	m.lspClient = msg.client
+	m.lspDead = false
+	m.diagnostics = make(map[int][]lsp.Diagnostic)
+	m.lspDiagnosticsMu.Unlock()
+	m.lspLastSent = m.buf.String()
+	m.lspVersion = 0
+	m.lspChangePending = false
+	m.lspTickScheduled = false
 }
 
-// sendDidChange notifies the LSP server that the document changed.
+// sendDidChange marks the document dirty for the debounced didChange.
 func (m *Model) sendDidChange() {
-	if m.lspClient == nil {
+	if m.filename == "" || m.getLSPClient() == nil {
 		return
 	}
-
-	m.lspVersion++
-	uri := "file:///" + filepath.ToSlash(m.filename)
-	m.lspClient.DidChange(uri, m.lspVersion, m.buf.String())
+	m.lspChangePending = true
 }
 
-// stopLSP shuts down the LSP server.
-func (m *Model) stopLSP() {
-	if m.lspClient != nil {
-		m.lspClient.Shutdown()
-		m.lspClient = nil
+func (m *Model) flushLSPChange() {
+	if !m.lspChangePending {
+		return
 	}
+	m.lspChangePending = false
+
+	client := m.getLSPClient()
+	if client == nil || m.filename == "" {
+		return
+	}
+	text := m.buf.String()
+	if text == m.lspLastSent {
+		return
+	}
+	m.lspVersion++
+	if err := client.DidChange(fileURI(m.filename), m.lspVersion, text); err != nil {
+		logError(err, "lsp didChange")
+		return
+	}
+	m.lspLastSent = text
+}
+
+func (m *Model) getLSPClient() *lsp.Client {
+	m.lspDiagnosticsMu.Lock()
+	defer m.lspDiagnosticsMu.Unlock()
+	if m.lspDead {
+		return nil
+	}
+	return m.lspClient
+}
+
+// StopLSP closes the language server, if any. Safe to call repeatedly.
+func (m *Model) StopLSP() {
+	m.lspDiagnosticsMu.Lock()
+	client := m.lspClient
+	m.lspClient = nil
+	m.lspDead = false
+	m.diagnostics = nil
+	m.lspDiagnosticsMu.Unlock()
+
+	if client != nil {
+		_ = client.Shutdown()
+	}
+	m.lspChangePending = false
+	m.lspTickScheduled = false
+	m.lspLastSent = ""
+}
+
+// Shutdown releases the language server. Idempotent.
+func (m *Model) Shutdown() {
+	m.StopLSP()
+}
+
+// lspStatus returns whether the server is alive and the diagnostic counts.
+func (m *Model) lspStatus() (alive bool, errors, warnings int) {
+	m.lspDiagnosticsMu.Lock()
+	defer m.lspDiagnosticsMu.Unlock()
+	if m.lspClient == nil || m.lspDead {
+		return false, 0, 0
+	}
+	for _, diags := range m.diagnostics {
+		for _, d := range diags {
+			switch d.Severity {
+			case 1:
+				errors++
+			case 2:
+				warnings++
+			}
+		}
+	}
+	return true, errors, warnings
+}
+
+func lspCommandFor(language string) (cmd string, args []string, languageID string, ok bool) {
+	switch strings.ToLower(language) {
+	case "go":
+		return "gopls", nil, "go", true
+	case "python":
+		return "pyright-langserver", []string{"--stdio"}, "python", true
+	case "rust":
+		return "rust-analyzer", nil, "rust", true
+	case "typescript":
+		return "typescript-language-server", []string{"--stdio"}, "typescript", true
+	case "javascript":
+		return "typescript-language-server", []string{"--stdio"}, "javascript", true
+	default:
+		return "", nil, "", false
+	}
+}
+
+// fileURI converts a local path to a file:// URI.
+func fileURI(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	slashed := filepath.ToSlash(abs)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return "file://" + slashed
+}
+
+// normalizeURI makes URI comparison case-insensitive on Windows and
+// slash-insensitive across platforms.
+func normalizeURI(uri string) string {
+	uri = strings.ReplaceAll(uri, "\\", "/")
+	if runtime.GOOS == "windows" {
+		uri = strings.ToLower(uri)
+	}
+	return uri
 }
