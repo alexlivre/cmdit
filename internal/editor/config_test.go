@@ -70,7 +70,7 @@ func TestConfigRoundtrip(t *testing.T) {
 }
 
 func TestLoadConfigDefaultsWhenNoFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("HOME", dir)
 
@@ -85,7 +85,7 @@ func TestLoadConfigDefaultsWhenNoFile(t *testing.T) {
 }
 
 func TestConfigModelIntegration(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("HOME", dir)
 
@@ -100,7 +100,7 @@ func TestConfigModelIntegration(t *testing.T) {
 }
 
 func TestSaveLoadConfigRoundtrip(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testTempDir(t)
 
 	// Override home directory so configPath() uses temp dir
 	t.Setenv("USERPROFILE", tmpDir) // Windows
@@ -154,7 +154,7 @@ func TestSaveLoadConfigRoundtrip(t *testing.T) {
 }
 
 func TestLoadConfigCorruptedJSON(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testTempDir(t)
 	t.Setenv("USERPROFILE", tmpDir)
 	t.Setenv("HOME", tmpDir)
 

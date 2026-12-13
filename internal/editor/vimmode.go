@@ -211,7 +211,7 @@ func (m *Model) vimCommand(key string) tea.Cmd {
 		}
 	case "backspace":
 		if len(m.vimState.CommandBuf) > 0 {
-			m.vimState.CommandBuf = m.vimState.CommandBuf[:len(m.vimState.CommandBuf)-1]
+			m.vimState.CommandBuf = trimLastRune(m.vimState.CommandBuf)
 		}
 	default:
 		if len(key) == 1 && key[0] >= 32 {

@@ -11,7 +11,7 @@ func TestCustomKeybinding(t *testing.T) {
 	m := New()
 	m.mode = ModeNormal
 
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	m.filename = dir + "/test.txt"
 	m.buf.InsertString("custom save test")
 

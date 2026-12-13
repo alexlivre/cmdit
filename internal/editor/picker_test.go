@@ -12,7 +12,7 @@ import (
 )
 
 func TestFilePickerParentEntryAndOrdering(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	if err := os.Mkdir(filepath.Join(dir, "zdir"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestFilePickerParentEntryAndOrdering(t *testing.T) {
 }
 
 func TestKeybindingRequiresModifier(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "keys.txt")
+	path := filepath.Join(testTempDir(t), "keys.txt")
 	m := newTestModel("")
 	m.filename = path
 	m.config.Keybindings = map[string]string{"s": "file.save"}
@@ -81,7 +81,7 @@ func TestKeybindingRequiresModifier(t *testing.T) {
 }
 
 func TestRecentJSONFormatAndLegacyMigration(t *testing.T) {
-	home := t.TempDir()
+	home := testTempDir(t)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("HOME", home)
 	dir := filepath.Join(home, ".cmdit")
@@ -136,7 +136,7 @@ func TestRecentJSONFormatAndLegacyMigration(t *testing.T) {
 }
 
 func TestRecentCapsAtTen(t *testing.T) {
-	home := t.TempDir()
+	home := testTempDir(t)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("HOME", home)
 	m := New()
@@ -149,7 +149,7 @@ func TestRecentCapsAtTen(t *testing.T) {
 }
 
 func TestRecentInvalidJSONIsIgnored(t *testing.T) {
-	home := t.TempDir()
+	home := testTempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	dir := filepath.Join(home, ".cmdit")
@@ -170,7 +170,7 @@ func TestStateFilePermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not expose POSIX permission bits")
 	}
-	home := t.TempDir()
+	home := testTempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 

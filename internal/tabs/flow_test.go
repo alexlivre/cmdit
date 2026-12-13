@@ -303,7 +303,7 @@ func tempReadme(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "README.md")
+	path := filepath.Join(testTempDir(t), "README.md")
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		t.Fatal(err)
 	}

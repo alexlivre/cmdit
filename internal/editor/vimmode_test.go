@@ -224,7 +224,7 @@ func TestVimModeCommandSave(t *testing.T) {
 	m.mode = ModeNormal
 
 	// Create a temp file
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	// Make the model believe it has a file
 	m.filename = dir + "/test.txt"
 

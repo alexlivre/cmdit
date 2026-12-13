@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Undo model** — operations now store `Pos`/`Old`/`New` instead of
   `insert`/`delete` commands; undo/redo restore replacements of any length,
   composite units are atomic, and the save point is a monotonic unit ID.
-- **Module path** — `github.com/alexb/cmdit` → `github.com/alexlivre/cmdit`
+- **Module path** — aligned with the published repository (`github.com/alexlivre/cmdit`)
   (all imports, installers and docs).
 - **Version** — `editor.Version` was removed; the binary reports the build
   version (`dev` locally, the tag in releases).
@@ -106,16 +106,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | Package | Coverage |
 |---------|----------|
 | `cmd/cmdit` | 43.3% |
-| `internal/buffer` | 83.5% |
+| `internal/buffer` | 82.5% |
 | `internal/clipboard` | 100.0% |
 | `internal/command` | 100.0% |
-| `internal/editor` | 55.8% |
+| `internal/editor` | 57.5% |
 | `internal/fileio` | 77.1% |
 | `internal/highlight` | 59.3% |
-| `internal/lsp` | 45.3% |
+| `internal/lsp` | 45.9% |
 | `internal/render` | 82.6% |
 | `internal/renderer` | 77.1% |
-| `internal/tabs` | 53.7% |
+| `internal/tabs` | 54.5% |
 
 ## [0.4.3] — 2026-07-26
 

@@ -14,7 +14,7 @@ func TestVimModeQuitUnsaved(t *testing.T) {
 	m.mode = ModeNormal
 	m.config.VimMode = true
 	m.vimState = newVimState()
-	m.filename = filepath.Join(t.TempDir(), "test.txt")
+	m.filename = filepath.Join(testTempDir(t), "test.txt")
 
 	// Type some text via vim insert mode
 	m.vimState.Mode = VimInsert
@@ -34,7 +34,7 @@ func TestVimModeQuitUnsaved(t *testing.T) {
 
 // TestVimModeQuitSaved tests :q with no changes
 func TestVimModeQuitSaved(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "test.txt")
 	os.WriteFile(path, []byte("hello"), 0644)
 
@@ -110,7 +110,7 @@ func TestThemeChangeDoesntCrash(t *testing.T) {
 
 // TestConfigPersistence tests that SaveConfig writes and LoadConfig reads correctly
 func TestConfigPersistence(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	// Override home dir via environment
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("HOME", dir)
@@ -157,7 +157,7 @@ func TestConfigPersistence(t *testing.T) {
 
 // TestFormatDisabledStillSaves tests that save still works with format disabled
 func TestFormatDisabledStillSaves(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "test.txt")
 
 	m, err := NewWithFile(path)

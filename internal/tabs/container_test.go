@@ -23,7 +23,7 @@ func writeTabFile(t *testing.T, dir, name, content string) string {
 }
 
 func TestNewWithOptionsOpensOneTabPerFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	paths := []string{
 		writeTabFile(t, dir, "a.txt", "a"),
 		writeTabFile(t, dir, "b.txt", "b"),
@@ -45,7 +45,7 @@ func TestNewWithOptionsOpensOneTabPerFile(t *testing.T) {
 }
 
 func TestNewWithOptionsNonexistentFile(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing.txt")
+	missing := filepath.Join(testTempDir(t), "missing.txt")
 	sc := NewWithOptions([]string{missing})
 	ed := sc.left.ActiveEditor()
 	if ed.Filename() != missing {
@@ -78,7 +78,7 @@ func TestNewTabReceivesCurrentSize(t *testing.T) {
 }
 
 func TestSplitPanesReceiveSize(t *testing.T) {
-	path := writeTabFile(t, t.TempDir(), "pane.txt", "hello\nworld\n")
+	path := writeTabFile(t, testTempDir(t), "pane.txt", "hello\nworld\n")
 	m, err := editor.NewWithFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestSplitPanesReceiveSize(t *testing.T) {
 }
 
 func TestGlobalQuitConfirmSaveAll(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	tm := newTabManager()
 	tm.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	var paths []string
@@ -159,7 +159,7 @@ func TestGlobalQuitConfirmSaveAll(t *testing.T) {
 func TestGlobalQuitSaveFailureKeepsEditorOpen(t *testing.T) {
 	tm := newTabManager()
 	m := editor.New()
-	m.SetFilename(filepath.Join(t.TempDir(), "missing", "file.txt"))
+	m.SetFilename(filepath.Join(testTempDir(t), "missing", "file.txt"))
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	tm.addTab(m)
 
@@ -200,5 +200,37 @@ func TestTabBarCellWidthAndOverflow(t *testing.T) {
 	}
 	if !strings.Contains(plain, "+") {
 		t.Fatalf("overflow indicator missing: %q", plain)
+	}
+}
+
+func TestAutoSaveTickSavesAllTabs(t *testing.T) {
+	home := testTempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	tm := newTabManager()
+	var paths []string
+	for i := 0; i < 3; i++ {
+		path := writeTabFile(t, testTempDir(t), fmt.Sprintf("tab-%d.txt", i), "")
+		m, err := editor.NewWithFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+		tm.addTab(m)
+		paths = append(paths, path)
+	}
+
+	sc := NewSingle(tm)
+	sc.Update(autoSaveMsg{})
+
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != "x" {
+			t.Fatalf("%s = %q, want autosaved content", filepath.Base(path), data)
+		}
 	}
 }

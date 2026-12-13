@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -143,7 +145,7 @@ func TestCopyKeepsSelectionAndCutClearsIt(t *testing.T) {
 }
 
 func TestSavePointTracksUndoRedo(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "savepoint.txt")
 	m := newTestModel("")
 	m.filename = path
@@ -245,6 +247,36 @@ func TestShiftSelectionReplacesAndReduces(t *testing.T) {
 	}
 }
 
+func TestShiftClickExtendsSelection(t *testing.T) {
+	m := newTestModel("abc\ndef")
+	prefix := m.lineNumberWidth() + 1
+
+	m.handleMouse(tea.MouseMsg{
+		Button: tea.MouseButtonLeft,
+		Action: tea.MouseActionPress,
+		X:      prefix + 1,
+		Y:      0,
+	})
+	if got := m.cursorPos(); got != 1 {
+		t.Fatalf("click cursor = %d, want 1", got)
+	}
+
+	m.handleMouse(tea.MouseMsg{
+		Button: tea.MouseButtonLeft,
+		Action: tea.MouseActionPress,
+		X:      prefix + 2,
+		Y:      1,
+		Shift:  true,
+	})
+	start, end := m.normalizedSelection()
+	if start != 1 || end != 6 {
+		t.Fatalf("selection = [%d,%d), want [1,6)", start, end)
+	}
+	if !m.hasSelection() {
+		t.Fatal("shift+click did not create a selection")
+	}
+}
+
 func TestPasteAtThreeCursorsOneUndo(t *testing.T) {
 	m := newTestModel("aaa bbb ccc")
 	m.setCursorPos(0)
@@ -290,7 +322,7 @@ func TestFormatOnSaveIsUndoable(t *testing.T) {
 		t.Skipf("gofmt not available: %v", err)
 	}
 
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "unformatted.go")
 	original := "package main\nfunc main(){x:=1\n_ = x}\n"
 	if err := os.WriteFile(path, []byte(original), 0644); err != nil {
@@ -329,11 +361,57 @@ func TestFormatOnSaveIsUndoable(t *testing.T) {
 	}
 }
 
+func TestFormatterTimeoutKeepsTextAndSavesOriginal(t *testing.T) {
+	prev, had := formatters["timeoutlang"]
+	defer func() {
+		if had {
+			formatters["timeoutlang"] = prev
+		} else {
+			delete(formatters, "timeoutlang")
+		}
+	}()
+	if runtime.GOOS == "windows" {
+		formatters["timeoutlang"] = struct {
+			cmd  string
+			args []string
+		}{cmd: "ping", args: []string{"-n", "10", "127.0.0.1"}}
+	} else {
+		formatters["timeoutlang"] = struct {
+			cmd  string
+			args []string
+		}{cmd: "sleep", args: []string{"10"}}
+	}
+
+	path := filepath.Join(testTempDir(t), "slow.txt")
+	m := newTestModel("original")
+	m.filename = path
+	m.language = "timeoutlang"
+	m.config.FormatOnSave = true
+
+	start := time.Now()
+	if !m.saveTo(path, false, false) {
+		t.Fatal("save failed")
+	}
+	if elapsed := time.Since(start); elapsed > 6*time.Second {
+		t.Fatalf("formatter timeout did not bound save: %v", elapsed)
+	}
+	if got := m.buf.String(); got != "original" {
+		t.Fatalf("buffer changed on formatter timeout: %q", got)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "original" {
+		t.Fatalf("saved content = %q, want original", data)
+	}
+}
+
 func TestFormatOnSaveWritesOnce(t *testing.T) {
 	if _, err := exec.LookPath("gofmt"); err != nil {
 		t.Skipf("gofmt not available: %v", err)
 	}
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "once.go")
 	original := "package main\nfunc main(){x:=1\n_ = x}\n"
 	if err := os.WriteFile(path, []byte(original), 0644); err != nil {

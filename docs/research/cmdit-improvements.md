@@ -96,7 +96,7 @@ no grafo de módulos + decisões de arquitetura internas).
 
 - **Afirmação:** o repositório canônico é público em
   `https://github.com/alexlivre/cmdit` (branch `main`), enquanto `go.mod:1`
-  declara `module github.com/alexb/cmdit` e README/installers usam `alexlivre`.
+  declara o module path antigo (`alexb`) e README/installers usam `alexlivre`.
 - **Evidência:** `gh repo view alexlivre/cmdit --json name,url,defaultBranchRef,isPrivate`
   → `cmdit`, `main`, público (2026-12-13); `go.mod:1`; `README.md:99`;
   `install.sh:7`; `install.ps1:8`.

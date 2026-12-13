@@ -17,7 +17,8 @@ func TestBuildAndRestyle(t *testing.T) {
 	if line.RuneLen() != 6 {
 		t.Fatalf("RuneLen = %d", line.RuneLen())
 	}
-	line.Restyle(1, 4, lipgloss.NewStyle().Background(lipgloss.Color("3")))
+	style := lipgloss.NewStyle().Background(lipgloss.Color("3"))
+	line.Restyle(1, 4, style)
 	if got := line.Plain(); got != raw {
 		t.Fatalf("Plain = %q", got)
 	}
@@ -25,6 +26,9 @@ func TestBuildAndRestyle(t *testing.T) {
 	rendered := line.RenderWindow(0, 6)
 	if got := ansi.Strip(rendered); got != raw {
 		t.Fatalf("rendered = %q, want %q", got, raw)
+	}
+	if !strings.Contains(rendered, style.Render("bcd")) {
+		t.Fatalf("restyled range missing style: %q", rendered)
 	}
 	if ansi.StringWidth(rendered) != 6 {
 		t.Fatalf("width = %d, want 6", ansi.StringWidth(rendered))

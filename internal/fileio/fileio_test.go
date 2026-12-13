@@ -106,13 +106,13 @@ func TestLoadDocumentRejectsInvalidUTF8(t *testing.T) {
 }
 
 func TestLoadDocumentMissingFile(t *testing.T) {
-	if _, err := LoadDocument(filepath.Join(t.TempDir(), "nope.txt")); err == nil {
+	if _, err := LoadDocument(filepath.Join(testTempDir(t), "nope.txt")); err == nil {
 		t.Fatal("expected error")
 	}
 }
 
 func TestSaveDocumentNewFileMode(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "new.txt")
 	meta, err := SaveDocument(path, buffer.NewBufferFromString("x"), Meta{EOL: LF}, SaveOptions{})
 	if err != nil {
@@ -196,7 +196,7 @@ func TestSaveDocumentDetectsDeletedFile(t *testing.T) {
 }
 
 func TestSaveAsExistingFileRequiresOverwrite(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "exists.txt")
 	if err := os.WriteFile(path, []byte("old"), 0644); err != nil {
 		t.Fatal(err)
@@ -215,7 +215,7 @@ func TestSaveDocumentReadOnlyDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows directory permissions are not enforced this way")
 	}
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "file.txt")
 	if err := os.WriteFile(path, []byte("x"), 0644); err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestSaveAndLoadCompatWrappers(t *testing.T) {
 }
 
 func TestRenameSuccess(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	oldPath := filepath.Join(dir, "old.txt")
 	newPath := filepath.Join(dir, "new.txt")
 	if err := os.WriteFile(oldPath, []byte("hello\n"), 0644); err != nil {
@@ -266,7 +266,7 @@ func TestRenameSuccess(t *testing.T) {
 }
 
 func TestRenameSourceNotFound(t *testing.T) {
-	if err := Rename(filepath.Join(t.TempDir(), "none"), filepath.Join(t.TempDir(), "new")); err == nil {
+	if err := Rename(filepath.Join(testTempDir(t), "none"), filepath.Join(testTempDir(t), "new")); err == nil {
 		t.Fatal("expected error")
 	}
 }
@@ -280,7 +280,7 @@ func TestRenameEmptyName(t *testing.T) {
 
 func writeTemp(t *testing.T, name string, data []byte) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), name)
+	path := filepath.Join(testTempDir(t), name)
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		t.Fatal(err)
 	}

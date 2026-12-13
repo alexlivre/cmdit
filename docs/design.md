@@ -602,7 +602,8 @@ func (tm *TabManager) AutoSaveAll()
 - `install.ps1` com `PROCESSOR_ARCHITECTURE=ARM64` monta a URL
   `cmdit-windows-arm64.exe`; arquitetura desconhecida termina com erro.
 - Fechar aba `.go` encerra o LSP (WS5.4).
-- `grep -R "github.com/alexb/cmdit" .` não retorna nada; `go build ./...` passa.
+- Uma busca pelo module path antigo (`alexb`) não retorna nada; `go build ./...`
+  passa.
 - CI verde em Ubuntu, Windows e macOS com a versão do `go.mod`.
 
 ### WS7 — Documentação verdadeira (prioridade 1)

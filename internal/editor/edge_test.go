@@ -12,7 +12,7 @@ import (
 )
 
 func TestBinaryFileDetection(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 
 	// Write a binary file (contains null bytes)
 	binPath := filepath.Join(dir, "binary.bin")
@@ -36,7 +36,7 @@ func TestBinaryFileDetection(t *testing.T) {
 }
 
 func TestEmptyFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "empty.txt")
 	os.WriteFile(path, []byte{}, 0644)
 

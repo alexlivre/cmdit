@@ -15,6 +15,7 @@ import (
 type lspStartedMsg struct {
 	client *lsp.Client
 	path   string
+	uri    string
 	err    error
 }
 
@@ -72,7 +73,7 @@ func (m *Model) StartLSPCmd() tea.Cmd {
 			client.Shutdown()
 			return lspStartedMsg{err: err}
 		}
-		return lspStartedMsg{client: client, path: path}
+		return lspStartedMsg{client: client, path: path, uri: uri}
 	}
 }
 
@@ -102,6 +103,7 @@ func (m *Model) handleLSPStarted(msg lspStartedMsg) {
 		return
 	}
 	if msg.path != m.filename {
+		_ = msg.client.DidClose(msg.uri)
 		_ = msg.client.Shutdown()
 		return
 	}
@@ -166,6 +168,9 @@ func (m *Model) StopLSP() {
 	m.lspDiagnosticsMu.Unlock()
 
 	if client != nil {
+		if m.filename != "" {
+			_ = client.DidClose(fileURI(m.filename))
+		}
 		_ = client.Shutdown()
 	}
 	m.lspChangePending = false

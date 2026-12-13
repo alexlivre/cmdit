@@ -319,6 +319,14 @@ func (m *Model) handleRune(runes []rune) {
 	m.insertTextAtAllCursors(string(runes), "type")
 }
 
+func trimLastRune(s string) string {
+	runes := []rune(s)
+	if len(runes) == 0 {
+		return s
+	}
+	return string(runes[:len(runes)-1])
+}
+
 // isAllowedKeybinding accepts only ctrl/alt combinations and F1-F12.
 func isAllowedKeybinding(key string) bool {
 	if strings.HasPrefix(key, "ctrl+") || strings.HasPrefix(key, "alt+") {
@@ -349,6 +357,9 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.searchFocus = SearchFocusFind
 			}
+		}
+		if !m.searchLiveAvailable() && len(m.searchMatches) == 0 && m.searchQuery != "" {
+			m.performSearch()
 		}
 		return m, nil
 
@@ -383,10 +394,10 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "backspace":
 		if m.mode == ModeReplace && m.searchFocus == SearchFocusReplace {
 			if m.replaceQuery != "" {
-				m.replaceQuery = m.replaceQuery[:len(m.replaceQuery)-1]
+				m.replaceQuery = trimLastRune(m.replaceQuery)
 			}
 		} else if m.searchQuery != "" {
-			m.searchQuery = m.searchQuery[:len(m.searchQuery)-1]
+			m.searchQuery = trimLastRune(m.searchQuery)
 			m.refreshLiveSearch()
 		}
 		return m, nil
@@ -476,7 +487,7 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "backspace":
 		if len(m.paletteQuery) > 0 {
-			m.paletteQuery = m.paletteQuery[:len(m.paletteQuery)-1]
+			m.paletteQuery = trimLastRune(m.paletteQuery)
 			m.paletteResult()
 			m.paletteSel = 0
 		}
@@ -588,7 +599,7 @@ func (m *Model) handleFilePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "backspace":
 		if len(m.filePickerQuery) > 0 {
-			m.filePickerQuery = m.filePickerQuery[:len(m.filePickerQuery)-1]
+			m.filePickerQuery = trimLastRune(m.filePickerQuery)
 			m.loadDirectory()
 			m.filePickerSel = 0
 		}
@@ -628,7 +639,7 @@ func (m *Model) handleSaveAsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "backspace":
 		if len(m.saveAsQuery) > 0 {
-			m.saveAsQuery = m.saveAsQuery[:len(m.saveAsQuery)-1]
+			m.saveAsQuery = trimLastRune(m.saveAsQuery)
 		}
 
 	default:
@@ -663,7 +674,7 @@ func (m *Model) handleRenameKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "backspace":
 		if len(m.renameInput) > 0 {
-			m.renameInput = m.renameInput[:len(m.renameInput)-1]
+			m.renameInput = trimLastRune(m.renameInput)
 			m.renameError = ""
 		}
 
@@ -751,7 +762,7 @@ func (m *Model) handleGoToLineKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "backspace":
 		if len(m.goToLineInput) > 0 {
-			m.goToLineInput = m.goToLineInput[:len(m.goToLineInput)-1]
+			m.goToLineInput = trimLastRune(m.goToLineInput)
 		}
 	default:
 		if len(msg.Runes) > 0 && msg.Runes[0] >= '0' && msg.Runes[0] <= '9' {

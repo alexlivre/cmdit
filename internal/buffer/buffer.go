@@ -272,45 +272,31 @@ func (b *Buffer) lineLength(line int) int {
 
 // insertLineIndex updates the line index after inserting text at pos.
 func (b *Buffer) insertLineIndex(pos int, text string) {
+	inserted := 0
 	var newStarts []int
-	runeOffset := 0
 	for _, r := range text {
 		if r == '\n' {
-			newStarts = append(newStarts, pos+runeOffset+1)
+			newStarts = append(newStarts, pos+inserted+1)
 		}
-		runeOffset++
+		inserted++
 	}
-	inserted := runeOffset
 
-	shifted := make([]int, 0, len(b.lineStarts)+len(newStarts))
-	for _, start := range b.lineStarts {
-		if start > pos {
-			shifted = append(shifted, start+inserted)
-		} else {
-			shifted = append(shifted, start)
-		}
-	}
+	// First start strictly after pos. Starts at or before pos keep their value.
+	idx := sort.SearchInts(b.lineStarts, pos+1)
 	if len(newStarts) == 0 {
-		b.lineStarts = shifted
+		for i := idx; i < len(b.lineStarts); i++ {
+			b.lineStarts[i] += inserted
+		}
 		return
 	}
 
-	// Existing starts greater than pos were shifted; inserted starts are already
-	// in final coordinates. Merge both sorted lists.
-	merged := make([]int, 0, len(shifted)+len(newStarts))
-	i, j := 0, 0
-	for i < len(shifted) && j < len(newStarts) {
-		if shifted[i] <= newStarts[j] {
-			merged = append(merged, shifted[i])
-			i++
-		} else {
-			merged = append(merged, newStarts[j])
-			j++
-		}
+	oldLen := len(b.lineStarts)
+	b.lineStarts = append(b.lineStarts, make([]int, len(newStarts))...)
+	copy(b.lineStarts[idx+len(newStarts):], b.lineStarts[idx:oldLen])
+	for i := idx + len(newStarts); i < len(b.lineStarts); i++ {
+		b.lineStarts[i] += inserted
 	}
-	merged = append(merged, shifted[i:]...)
-	merged = append(merged, newStarts[j:]...)
-	b.lineStarts = merged
+	copy(b.lineStarts[idx:idx+len(newStarts)], newStarts)
 }
 
 // removeLineIndex updates the line index after removing r at pos.
@@ -318,31 +304,21 @@ func (b *Buffer) removeLineIndex(pos int, r rune) {
 	if r == '\n' {
 		// Remove the start of the line that followed the newline.
 		target := pos + 1
-		kept := b.lineStarts[:0]
-		removed := false
-		for _, start := range b.lineStarts {
-			switch {
-			case !removed && start == target:
-				removed = true
-			case start > target:
-				kept = append(kept, start-1)
-			default:
-				kept = append(kept, start)
-			}
+		idx := sort.SearchInts(b.lineStarts, target)
+		if idx < len(b.lineStarts) && b.lineStarts[idx] == target {
+			copy(b.lineStarts[idx:], b.lineStarts[idx+1:])
+			b.lineStarts = b.lineStarts[:len(b.lineStarts)-1]
 		}
-		b.lineStarts = kept
+		for i := idx; i < len(b.lineStarts); i++ {
+			b.lineStarts[i]--
+		}
 		return
 	}
 
-	kept := b.lineStarts[:0]
-	for _, start := range b.lineStarts {
-		if start > pos {
-			kept = append(kept, start-1)
-		} else {
-			kept = append(kept, start)
-		}
+	idx := sort.SearchInts(b.lineStarts, pos+1)
+	for i := idx; i < len(b.lineStarts); i++ {
+		b.lineStarts[i]--
 	}
-	b.lineStarts = kept
 }
 
 func (b *Buffer) growGapTo(n int) {

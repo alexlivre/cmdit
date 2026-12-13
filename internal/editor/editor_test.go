@@ -227,7 +227,7 @@ func TestRenameNoFile(t *testing.T) {
 }
 
 func TestRenameEnterAndCancel(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "test.txt")
 	if err := os.WriteFile(path, []byte("hello"), 0644); err != nil {
 		t.Fatalf("failed to create test file: %v", err)
@@ -257,7 +257,7 @@ func TestRenameEnterAndCancel(t *testing.T) {
 }
 
 func TestRenameSuccess(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	oldPath := filepath.Join(dir, "old.txt")
 	newPath := filepath.Join(dir, "new.txt")
 
@@ -304,7 +304,7 @@ func TestRenameSuccess(t *testing.T) {
 }
 
 func TestRenameEmptyName(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "test.txt")
 	if err := os.WriteFile(path, []byte("hi"), 0644); err != nil {
 		t.Fatalf("failed to create test file: %v", err)
@@ -335,7 +335,7 @@ func TestRenameEmptyName(t *testing.T) {
 }
 
 func TestRenameUnchanged(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "test.txt")
 	if err := os.WriteFile(path, []byte("hi"), 0644); err != nil {
 		t.Fatalf("failed to create test file: %v", err)
@@ -358,7 +358,7 @@ func TestRenameUnchanged(t *testing.T) {
 }
 
 func TestRenameInvalidChars(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "test.txt")
 	if err := os.WriteFile(path, []byte("hi"), 0644); err != nil {
 		t.Fatalf("failed to create test file: %v", err)
@@ -389,7 +389,7 @@ func TestRenameInvalidChars(t *testing.T) {
 }
 
 func TestRenameExistingFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	oldPath := filepath.Join(dir, "old.txt")
 	existingPath := filepath.Join(dir, "existing.txt")
 
@@ -426,7 +426,7 @@ func TestRenameExistingFile(t *testing.T) {
 }
 
 func TestRenameUnsavedChanges(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "test.txt")
 	if err := os.WriteFile(path, []byte("original"), 0644); err != nil {
 		t.Fatalf("failed to create test file: %v", err)
@@ -651,7 +651,7 @@ func TestHandleMouse(t *testing.T) {
 }
 
 func TestSave(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "save_test.txt")
 
 	m := New()

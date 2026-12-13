@@ -12,7 +12,7 @@ func TestPathTraversalPrevention(t *testing.T) {
 	m.mode = ModeNormal
 
 	// openFile should clean traversal attempts
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	traversalPath := filepath.Join(dir, "..", "..", "etc", "passwd")
 	cleaned := filepath.Clean(traversalPath)
 	if strings.Contains(cleaned, ".."+string(os.PathSeparator)+"..") {

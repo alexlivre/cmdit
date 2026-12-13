@@ -220,7 +220,7 @@ cap. Config: `osc52_enabled`, `osc52_max_bytes`.
 
 ### D8 — Module path alinhado ao repositório publicado
 
-**Contexto:** `go.mod:1` declara `github.com/alexb/cmdit`, mas README,
+**Contexto:** `go.mod` declarava o module path antigo (`alexb`), mas README,
 installers e repositório usam `alexlivre` (`README.md:99`, `install.sh:7`,
 `install.ps1:8`; `gh repo view alexlivre/cmdit`). O comando documentado
 `go install github.com/alexlivre/cmdit/cmd/cmdit@latest` não resolve.

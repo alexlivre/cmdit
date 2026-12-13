@@ -506,6 +506,12 @@ func (m *Model) insertTextAtAllCursors(text string, group string) {
 	m.markTextChanged()
 }
 
+// insertAtAllCursors is the paste-style insert: every active cursor receives
+// the text and the whole operation is one undo unit.
+func (m *Model) insertAtAllCursors(text string) {
+	m.insertTextAtAllCursors(text, "")
+}
+
 func (m *Model) mapInsertPosition(pos int, positions []int, inserted int) int {
 	count := 0
 	for _, p := range positions {

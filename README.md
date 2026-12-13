@@ -46,6 +46,13 @@ change them.
 - **Config and recent files** — `~/.cmdit/config.json` and
   `~/.cmdit/recent.json` (JSON v1, legacy newline format is migrated).
 
+## Princípio central
+
+The buffer is the source of truth. Styling, selection, search and tabs are
+applied to rune indices before any ANSI is emitted, and every visual decision
+is measured in terminal cells — never by byte length. That is what keeps wide
+characters, tabs, wrapping and the cursor aligned.
+
 ## Non-goals for this release
 
 - Rope/piece-table text storage, treesitter highlighting, and autocomplete.
@@ -247,7 +254,7 @@ Release builds inject the tag with
 
 ---
 
-## Documentation
+## Documentos
 
 | Document | Purpose |
 |----------|---------|

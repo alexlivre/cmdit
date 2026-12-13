@@ -37,7 +37,7 @@ func TestFormatNoFormatter(t *testing.T) {
 }
 
 func TestFormatGoFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	path := filepath.Join(dir, "test.go")
 
 	code := "package main\nfunc main(){x:=1\nfmt.Println(x)}\n"

@@ -29,6 +29,34 @@ func BenchmarkBufferInsertWithCursor(b *testing.B) {
 	}
 }
 
+func benchLineIndex(b *testing.B, lines int, fn func(*buffer.Buffer) int) {
+	var sb strings.Builder
+	for i := 0; i < lines; i++ {
+		sb.WriteString("line content\n")
+	}
+	buf := buffer.NewBufferFromString(sb.String())
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = fn(buf)
+	}
+}
+
+func BenchmarkLineStart1k(b *testing.B) {
+	benchLineIndex(b, 1000, func(buf *buffer.Buffer) int { return buf.LineStart(500) })
+}
+
+func BenchmarkLineStart100k(b *testing.B) {
+	benchLineIndex(b, 100000, func(buf *buffer.Buffer) int { return buf.LineStart(50000) })
+}
+
+func BenchmarkLineCount1k(b *testing.B) {
+	benchLineIndex(b, 1000, func(buf *buffer.Buffer) int { return buf.LineCount() })
+}
+
+func BenchmarkLineCount100k(b *testing.B) {
+	benchLineIndex(b, 100000, func(buf *buffer.Buffer) int { return buf.LineCount() })
+}
+
 func BenchmarkRenderSmallFile(b *testing.B) {
 	m := New()
 	m.mode = ModeNormal
@@ -97,6 +125,25 @@ func BenchmarkRender100kLines(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = m.View()
+	}
+}
+
+func BenchmarkLiveSearch100kLines(b *testing.B) {
+	m := New()
+	m.mode = ModeSearch
+	m.viewport.Resize(120, 40)
+	var sb strings.Builder
+	for i := 0; i < 100000; i++ {
+		sb.WriteString("func example() { return 0 } // highlighted text\n")
+	}
+	m.buf = buffer.NewBufferFromString(sb.String())
+	m.ensureSearchIndex()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.searchQuery = ""
+		for _, r := range "func" {
+			m.handleSearchKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		}
 	}
 }
 

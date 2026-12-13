@@ -92,6 +92,22 @@ func TestLargeBufferDisablesLiveSearch(t *testing.T) {
 	}
 }
 
+func TestSearchBackspaceMultibyte(t *testing.T) {
+	m := newTestModel("olá")
+	m.mode = ModeSearch
+	m.viewport.Resize(80, 24)
+	for _, r := range "olá" {
+		m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	if m.searchQuery != "olá" {
+		t.Fatalf("query = %q, want olá", m.searchQuery)
+	}
+	m.handleKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.searchQuery != "ol" {
+		t.Fatalf("query after backspace = %q, want ol", m.searchQuery)
+	}
+}
+
 func TestSearchFocusTogglesWithTab(t *testing.T) {
 	m := newTestModel("foo")
 	m.mode = ModeReplace

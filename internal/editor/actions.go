@@ -249,7 +249,7 @@ func (m *Model) paste() {
 		m.replaceSelection(text)
 		return
 	}
-	m.insertTextAtAllCursors(text, "")
+	m.insertAtAllCursors(text)
 }
 
 func (m *Model) publishToClipboard(text string) {
