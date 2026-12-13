@@ -14,13 +14,13 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/alexb/cmdit/internal/buffer"
-	"github.com/alexb/cmdit/internal/clipboard"
-	"github.com/alexb/cmdit/internal/command"
-	"github.com/alexb/cmdit/internal/fileio"
-	"github.com/alexb/cmdit/internal/highlight"
-	"github.com/alexb/cmdit/internal/lsp"
-	"github.com/alexb/cmdit/internal/renderer"
+	"github.com/alexlivre/cmdit/internal/buffer"
+	"github.com/alexlivre/cmdit/internal/clipboard"
+	"github.com/alexlivre/cmdit/internal/command"
+	"github.com/alexlivre/cmdit/internal/fileio"
+	"github.com/alexlivre/cmdit/internal/highlight"
+	"github.com/alexlivre/cmdit/internal/lsp"
+	"github.com/alexlivre/cmdit/internal/renderer"
 )
 
 // Version is the current released version of cmdit, shown in the welcome

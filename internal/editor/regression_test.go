@@ -3,7 +3,7 @@ package editor
 import (
 	"testing"
 
-	"github.com/alexb/cmdit/internal/buffer"
+	"github.com/alexlivre/cmdit/internal/buffer"
 	tea "github.com/charmbracelet/bubbletea"
 )
 

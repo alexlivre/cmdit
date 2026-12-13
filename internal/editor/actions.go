@@ -7,9 +7,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/alexb/cmdit/internal/buffer"
-	"github.com/alexb/cmdit/internal/fileio"
-	"github.com/alexb/cmdit/internal/highlight"
+	"github.com/alexlivre/cmdit/internal/buffer"
+	"github.com/alexlivre/cmdit/internal/fileio"
+	"github.com/alexlivre/cmdit/internal/highlight"
 )
 
 // --- Action execution ---

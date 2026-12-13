@@ -1,0 +1,28 @@
+{
+  "profile": "lite",
+  "frontmatter": "optional",
+  "core": [
+    { "path": "README.md", "role": "readme" },
+    { "path": "docs/DECISIONS.md", "role": "decisions" },
+    { "path": "docs/design.md", "role": "design" }
+  ],
+  "optional": [
+    { "path": "docs/filosofia.md", "role": "philosophy" },
+    { "path": "docs/security.md", "role": "security" },
+    { "path": "docs/operations.md", "role": "operations" },
+    { "path": "docs/integration.md", "role": "integration" },
+    { "path": "docs/protocol.md", "role": "protocol" }
+  ],
+  "plan": {
+    "required_headings": [
+      "Estado atual",
+      "Protocolo de retomada",
+      "Regras de execução",
+      "Sessões recomendadas",
+      "Log de execução"
+    ],
+    "state_fields": ["Sessão atual", "Próxima sessão", "Próxima tarefa", "Status"]
+  },
+  "scale": { "design_max_kb": 60, "decisions_max": 40, "docs_max": 12 },
+  "coverage": { "enabled": false }
+}

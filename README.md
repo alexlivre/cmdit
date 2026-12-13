@@ -1,7 +1,6 @@
 # cmdit — Text editor for humans in the terminal
 
 [![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go)](https://go.dev)
-[![Tests](https://img.shields.io/badge/tests-175%2B%20passing-brightgreen)]()
 [![Version](https://img.shields.io/badge/version-v0.4.3-blue)](https://github.com/alexlivre/cmdit/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -25,6 +24,17 @@ A single binary, zero dependencies.
 | **Micro** | Abandoned, no native LSP |
 
 **cmdit** solves: powerful like Vim, simple like Nano, modern like Helix.
+
+---
+
+## Princípio central
+
+**Editar texto nunca pode perder trabalho nem surpreender o usuário.** Nenhuma
+funcionalidade visual vale mais do que: o arquivo salvo é exatamente o que foi
+lido (mais as edições), o cursor nunca dessincroniza do texto, e o que aparece
+na tela é o que está no buffer — inclusive com sintaxe, seleção e busca ligadas
+ao mesmo tempo. Quando as duas coisas entram em conflito, a integridade do
+arquivo e do cursor vence.
 
 ---
 
@@ -215,41 +225,24 @@ cmdit
 
 ## 🏗️ Architecture
 
-```
-cmdit/
-├── cmd/cmdit/main.go            # Entry point (SplitContainer → TabManager → editor.Model)
-├── internal/
-│   ├── buffer/                  # Gap buffer + cursor + undo stack + line cache
-│   ├── clipboard/               # Internal clipboard
-│   ├── command/                 # Command palette + action registry
-│   ├── editor/                  # Main Bubble Tea model
-│   │   ├── editor.go            # Model, Init, Update, helpers
-│   │   ├── state.go             # State structs (Search, Palette, FilePicker, etc.)
-│   │   ├── interfaces.go        # Interfaces (FileLoader, SyntaxHighlighter, etc.)
-│   │   ├── view.go              # Main view + rendering
-│   │   ├── view_welcome.go      # Welcome screen rendering
-│   │   ├── view_palette.go      # Command palette rendering
-│   │   ├── view_filepicker.go   # File picker rendering
-│   │   ├── view_modes.go        # Other mode renderings (save-as, confirm, etc.)
-│   │   ├── keys.go              # Main key dispatch
-│   │   ├── keys_search.go       # Search/replace key handling
-│   │   ├── keys_palette.go      # Command palette key handling
-│   │   ├── keys_filepicker.go   # File picker key handling
-│   │   ├── keys_modes.go        # Other mode key handling
-│   │   ├── actions.go           # Commands (save, undo, clipboard, etc.)
-│   │   └── lsp_integration.go   # LSP integration
-│   ├── fileio/                  # File load/save/rename (with size limits)
-│   ├── highlight/               # Syntax highlighting via Chroma
-│   ├── lsp/                     # LSP client (JSON-RPC 2.0)
-│   ├── renderer/                # Viewport (scroll, resize)
-│   └── tabs/                    # Tabs and splits
-│       ├── tabmanager.go        # TabManager (editor.Model container)
-│       └── split.go             # SplitContainer (pane layout)
-├── bin/                         # Compiled binaries
-├── go.mod / go.sum              # Go dependencies
-├── Makefile                     # Build, test, cross-compile
-└── .opencode/plans/             # Implementation plans
-```
+Layered, bottom-up († = introduced by the v0.5 work in progress):
+
+| Layer | Package | Responsibility |
+|-------|---------|----------------|
+| Entry point | `cmd/cmdit` | flags, version, process exit codes † |
+| Layout | `internal/tabs` | `SplitContainer` → `TabManager` → one `editor.Model` per tab |
+| Editing | `internal/editor` | modes, keys, actions, view, config, LSP integration |
+| Text | `internal/buffer` | gap buffer, cursor, undo stack, line index † |
+| Viewport | `internal/renderer` | scroll and visible region |
+| Rendering † | `internal/render` | styled-line composition measured in terminal cells |
+| Highlighting | `internal/highlight` | Chroma lexers and themes |
+| File I/O | `internal/fileio` | load/save with encoding and durability rules † |
+| Clipboard | `internal/clipboard` | internal buffer + OSC52 publisher † |
+| Language server | `internal/lsp` | JSON-RPC 2.0 client over stdio |
+
+The detailed contract (render pipeline, editing invariants, persisted formats,
+LSP lifecycle) lives in [`docs/design.md`](docs/design.md). Decisions and their
+trade-offs are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ### Technology stack
 
@@ -258,7 +251,9 @@ cmdit/
 | Language | **Go 1.24+** | Single binary, cross-compile, predictable performance |
 | TUI | **Bubble Tea + Lip Gloss** | Elm-like architecture, composable components |
 | Syntax | **Chroma** | 500+ languages, no CGo, fast |
-| Text structure | **Gap Buffer** | O(1) for localized edits, simple |
+| Text structure | **Gap buffer** | O(1) for localized edits, simple |
+| Cell measurement † | **x/ansi** | ANSI-aware width/cut/truncate, wide characters |
+| Clipboard (SSH) † | **OSC52** | Works over SSH without native clipboard access |
 
 ### Design decisions
 
@@ -271,19 +266,22 @@ cmdit/
 ## 🧪 Tests
 
 ```bash
-# Run all tests
-go test ./...
+# Run all tests (same command CI uses, plus race detector)
+go test ./... -race
 
-# With coverage
+# Coverage per package
 go test ./... -cover
 
-# Current result
-# 175+ tests passing across 8 packages
-# buffer (86.5%) | clipboard (100%) | command (100%) | editor (45.5%)
-# fileio (90.9%) | highlight (59.3%) | renderer (84.8%) | tabs (26.2%)
-# go vet ./... ✅ no warnings
-# 5 benchmarks passing
+# Static checks
+go vet ./...
+gofmt -l .        # must print nothing
+
+# Benchmarks (results are informational; recorded in release notes)
+go test ./... -bench . -benchmem
 ```
+
+The suite is the source of truth for what is covered. CI runs it on Ubuntu,
+Windows and macOS with the Go version declared in `go.mod`.
 
 ---
 
@@ -324,6 +322,23 @@ make lint
 | 11 | ✅ | Production: installers, quickstart, cheatsheet |
 | 12 | ✅ | Performance optimization: line cache, MoveGapTo O(n), search optimizations |
 | 13 | ✅ | Code quality: state structs, file organization, interfaces, error handling |
+| 14 | 🚧 | v0.5: render pipeline, editing invariants, durable I/O, OSC52 clipboard, LSP lifecycle, search/navigation, chrome, CLI/version |
+
+---
+
+## Documentos
+
+| Document | Reader |
+|----------|--------|
+| [`docs/README.md`](docs/README.md) | Documentation index and reading order |
+| [`docs/design.md`](docs/design.md) | How the editor works and the contract of the v0.5 work |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Why each architecture decision was made |
+| [`docs/research/cmdit-improvements.md`](docs/research/cmdit-improvements.md) | External evidence and open gaps |
+| [`QUICKSTART.md`](QUICKSTART.md) | First five minutes |
+| [`CHEATSHEET.md`](CHEATSHEET.md) | Every shortcut |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Development setup and PR process |
+| [`SECURITY.md`](SECURITY.md) | Reporting vulnerabilities |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history |
 
 ---
 

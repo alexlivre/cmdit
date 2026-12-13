@@ -3,7 +3,7 @@ package editor
 import (
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/alexb/cmdit/internal/buffer"
+	"github.com/alexlivre/cmdit/internal/buffer"
 )
 
 // autoClosePairs maps opening characters to their closing counterparts.

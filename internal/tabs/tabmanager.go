@@ -8,7 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/alexb/cmdit/internal/editor"
+	"github.com/alexlivre/cmdit/internal/editor"
 )
 
 // Tab wraps an editor model with display metadata.

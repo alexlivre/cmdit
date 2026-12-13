@@ -4,7 +4,7 @@ package fileio
 import (
 	"os"
 
-	"github.com/alexb/cmdit/internal/buffer"
+	"github.com/alexlivre/cmdit/internal/buffer"
 )
 
 // Load reads a file and returns a buffer with its contents.

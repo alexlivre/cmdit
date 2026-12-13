@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/alexb/cmdit/internal/buffer"
+	"github.com/alexlivre/cmdit/internal/buffer"
 )
 
 func TestFormatOnSaveToggle(t *testing.T) {

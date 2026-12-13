@@ -5,7 +5,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/alexb/cmdit/internal/buffer"
+	"github.com/alexlivre/cmdit/internal/buffer"
 )
 
 // VimMode represents the current vim submode.

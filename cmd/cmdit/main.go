@@ -6,7 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/alexb/cmdit/internal/tabs"
+	"github.com/alexlivre/cmdit/internal/tabs"
 )
 
 func main() {

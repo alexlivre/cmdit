@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/alexb/cmdit/internal/highlight"
+	"github.com/alexlivre/cmdit/internal/highlight"
 )
 
 // View renders the editor UI.

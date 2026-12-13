@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/alexb/cmdit/internal/lsp"
+	"github.com/alexlivre/cmdit/internal/lsp"
 )
 
 // startLSP starts an LSP server for the current file's language.

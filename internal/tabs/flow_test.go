@@ -3,7 +3,7 @@ package tabs
 import (
 	"testing"
 
-	"github.com/alexb/cmdit/internal/editor"
+	"github.com/alexlivre/cmdit/internal/editor"
 	tea "github.com/charmbracelet/bubbletea"
 )
 

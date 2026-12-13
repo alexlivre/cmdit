@@ -1,4 +1,4 @@
-module github.com/alexb/cmdit
+module github.com/alexlivre/cmdit
 
 go 1.24.2
 

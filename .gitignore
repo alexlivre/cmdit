@@ -50,3 +50,8 @@ temp/
 # Build artifacts / cache
 .codegraph/
 coverage  
+
+# Local tool caches
+.docs_cache/
+.commandcode/
+.superpowers/
