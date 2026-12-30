@@ -31,7 +31,7 @@ func TestThemeFullCycle(t *testing.T) {
 		visited[m.config.Theme] = true
 	}
 
-	if len(visited) != 5 {
-		t.Errorf("expected 5 themes, visited %d: %v", len(visited), visited)
+	if len(visited) != 7 {
+		t.Errorf("expected 7 themes, visited %d: %v", len(visited), visited)
 	}
 }

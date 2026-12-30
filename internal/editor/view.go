@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/alexb/cmdit/internal/highlight"
 )
@@ -84,16 +85,15 @@ func (m *Model) renderContent() string {
 					prefix = strings.Repeat(" ", lineNumWidth+1)
 				}
 
-				lineWithGuides := m.applyIndentGuides(wl, wl)
-				segments := m.highlighter.HighlightLine(lineWithGuides, m.language)
+				segments := m.highlighter.HighlightLine(wl, m.language)
 				lineText := highlight.RenderSegments(segments)
 
 				if len(m.searchMatches) > 0 {
 					lineText = m.applySearchHighlight(lineText, i)
 				}
 
-				if len(lineText) > textWidth {
-					lineText = lineText[:textWidth]
+				if lipgloss.Width(lineText) > textWidth {
+					lineText = ansi.Truncate(lineText, textWidth, "")
 				}
 
 				visibleLines = append(visibleLines, prefix+lineText)
@@ -106,24 +106,23 @@ func (m *Model) renderContent() string {
 			styledLineNum := m.lineNumStyle.Render(lineNum)
 
 			rawLine := lines[i]
-			displayLine := rawLine
+			var lineText string
 			if m.hasSelection() {
-				displayLine = m.applySelectionToLine(rawLine, i)
+				lineText = m.applySelectionToLine(rawLine, i)
+			} else {
+				segments := m.highlighter.HighlightLine(rawLine, m.language)
+				lineText = highlight.RenderSegments(segments)
 			}
-			lineWithGuides := m.applyIndentGuides(displayLine, rawLine)
-			segments := m.highlighter.HighlightLine(lineWithGuides, m.language)
-			lineText := highlight.RenderSegments(segments)
 
 			if len(m.searchMatches) > 0 {
 				lineText = m.applySearchHighlight(lineText, i)
 			}
 
-			// Horizontal scroll
-			if m.viewport.ScrollX() > 0 && m.viewport.ScrollX() < len(lineText) {
-				lineText = lineText[m.viewport.ScrollX():]
-			}
-			if len(lineText) > textWidth {
-				lineText = lineText[:textWidth]
+			// Horizontal scroll and width truncation (ANSI-safe)
+			if m.viewport.ScrollX() > 0 {
+				lineText = ansi.Cut(lineText, m.viewport.ScrollX(), m.viewport.ScrollX()+textWidth)
+			} else if lipgloss.Width(lineText) > textWidth {
+				lineText = ansi.Truncate(lineText, textWidth, "")
 			}
 
 			visibleLines = append(visibleLines, styledLineNum+lineText)

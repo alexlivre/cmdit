@@ -42,8 +42,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	// Custom keybindings: check config overrides BEFORE normal dispatch
-	if len(m.config.Keybindings) > 0 {
+	// Custom keybindings: only override shortcuts in Normal mode so modal
+	// text inputs (palette, search, rename, save-as, file picker) stay usable.
+	if m.mode == ModeNormal && len(m.config.Keybindings) > 0 {
 		keyStr := msg.String()
 		if actionID, ok := m.config.Keybindings[keyStr]; ok {
 			m.executeAction(actionID)
@@ -174,6 +175,21 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.enterGoToLine()
 		return m, nil
 
+	case "alt+up":
+		m.MoveLineUp()
+		return m, nil
+	case "alt+down":
+		m.MoveLineDown()
+		return m, nil
+	case "ctrl+/":
+		m.ToggleComment()
+		return m, nil
+	case "alt+a":
+		if m.mode == ModeReplace {
+			m.ReplaceAll()
+		}
+		return m, nil
+
 	// Multi-cursor
 	case "ctrl+d":
 		m.addNextOccurrence()
@@ -213,7 +229,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "tab":
 		m.clearSelection()
 		// insertTextAtAllCursors already advances Col by the inserted width.
-		m.insertTextAtAllCursors("    ")
+		m.insertTextAtAllCursors(m.IndentString())
 		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
 		return m, nil
 
@@ -511,6 +527,18 @@ func (m *Model) handleWelcomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "ctrl+o":
 		m.enterFilePicker()
+		return m, nil
+	case "ctrl+p":
+		m.enterPalette()
+		return m, nil
+	case "f6":
+		m.executeAction("view.next-theme")
+		return m, nil
+	case "f5":
+		m.executeAction("view.toggle-vim-mode")
+		return m, nil
+	case "f9":
+		m.executeAction("file.toggle-auto-save")
 		return m, nil
 	default:
 		if len(msg.Runes) > 0 && msg.Runes[0] >= 32 {

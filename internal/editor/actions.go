@@ -49,10 +49,52 @@ func (m *Model) executeAction(id string) {
 		m.searchQuery = ""
 		m.replaceQuery = ""
 		m.searchMatches = nil
+	case "search.replace-all":
+		m.ReplaceAll()
+	case "edit.duplicate-line":
+		m.DuplicateLine()
+	case "edit.delete-line":
+		m.DeleteLine()
+	case "edit.move-line-up":
+		m.MoveLineUp()
+	case "edit.move-line-down":
+		m.MoveLineDown()
+	case "edit.toggle-comment":
+		m.ToggleComment()
+	case "format.document":
+		before := m.buf.String()
+		_ = m.applyFormat()
+		if m.buf.String() == before {
+			m.showError("No formatting changes")
+		} else {
+			m.showError("Document formatted")
+		}
+	case "file.toggle-line-ending":
+		m.ToggleLineEnding()
+		m.showError(fmt.Sprintf("Line ending set to %s", m.LineEnding()))
+	case "file.stats":
+		st := m.Stats()
+		m.showError(fmt.Sprintf("%d lines | %d words | %d chars | %d bytes | %s | %s",
+			st.Lines, st.Words, st.Chars, st.Bytes, st.LineEnding, st.Language))
 	case "file.rename":
 		m.enterRename()
 	case "view.go-line":
 		m.enterGoToLine()
+	case "view.toggle-relative-lines":
+		m.config.RelativeLineNumbers = !m.config.RelativeLineNumbers
+		_ = SaveConfig(m.config)
+	case "view.toggle-line-numbers":
+		m.config.ShowLineNumbers = !m.config.ShowLineNumbers
+		_ = SaveConfig(m.config)
+	case "view.toggle-indent-guides":
+		m.config.ShowIndentGuides = !m.config.ShowIndentGuides
+		_ = SaveConfig(m.config)
+	case "view.toggle-bracket-match":
+		m.config.BracketMatch = !m.config.BracketMatch
+		_ = SaveConfig(m.config)
+	case "view.toggle-explorer":
+		m.config.ShowExplorer = !m.config.ShowExplorer
+		_ = SaveConfig(m.config)
 	case "view.toggle-auto-close":
 		m.config.AutoCloseEnabled = !m.config.AutoCloseEnabled
 		if err := SaveConfig(m.config); err != nil {
@@ -64,14 +106,16 @@ func (m *Model) executeAction(id string) {
 			logError(err, "save config toggle-vim-mode")
 		}
 	case "view.next-theme":
-		themes := []string{"dark", "light", "monokai", "dracula", "solarized-dark"}
+		themes := highlight.AvailableThemes
 		current := m.config.Theme
+		next := themes[0]
 		for i, t := range themes {
 			if t == current {
-				m.config.Theme = themes[(i+1)%len(themes)]
+				next = themes[(i+1)%len(themes)]
 				break
 			}
 		}
+		m.config.Theme = next
 		m.highlighter.SetTheme(m.config.Theme)
 		if err := SaveConfig(m.config); err != nil {
 			logError(err, "save config next-theme")
@@ -101,7 +145,20 @@ func (m *Model) save() {
 		m.enterSaveAs()
 		return
 	}
-	if err := fileio.Save(m.filename, m.buf); err != nil {
+	if m.readOnly {
+		m.showError("File is read-only (use F3 Save As)")
+		return
+	}
+	le := m.lineEnding
+	if le == "" {
+		le = fileio.DefaultLineEnding()
+	}
+	if m.config.LineEnding == "LF" {
+		le = fileio.LineEndingLF
+	} else if m.config.LineEnding == "CRLF" {
+		le = fileio.LineEndingCRLF
+	}
+	if err := fileio.SaveWithOptions(m.filename, m.buf, le, m.hasBOM); err != nil {
 		m.showError(fmt.Sprintf("Save error: %v", err))
 		return
 	}
@@ -109,35 +166,54 @@ func (m *Model) save() {
 
 	if m.config.FormatOnSave {
 		before := m.buf.String()
-		m.applyFormat()
+		_ = m.applyFormat()
 		if m.buf.String() != before {
-			if err := fileio.Save(m.filename, m.buf); err != nil {
+			if err := fileio.SaveWithOptions(m.filename, m.buf, le, m.hasBOM); err != nil {
 				m.showError(fmt.Sprintf("Format save error: %v", err))
 				m.modified = true
+			} else {
+				m.modified = false
 			}
 		}
 	}
 }
 
 func (m *Model) openFile(path string) {
-	// Sanitize path to prevent traversal
+	// Sanitize path
 	path = filepath.Clean(path)
 
 	// Stop any existing LSP
 	m.stopLSP()
 
-	b, err := fileio.Load(path)
+	b, meta, err := fileio.LoadWithMeta(path)
 	if err != nil {
+		m.showError(fmt.Sprintf("Open error: %v", err))
 		return
 	}
 	m.buf = b
 	m.filename = path
+	m.lineEnding = meta.LineEnding
+	m.readOnly = meta.ReadOnly
+	m.isBinary = meta.IsBinary
+	m.hasBOM = meta.HasBOM
 	m.language = highlight.DetectLanguage(path)
 	m.modified = false
 	m.mode = ModeNormal
+	m.selStart = -1
+	m.selEnd = -1
+	m.selecting = false
+	m.extraCursors = nil
+	m.searchMatches = nil
+	m.searchCurrent = 0
+	m.undoStack.Clear()
 	m.cursor.SetPos(0, 0)
 	m.syncGapToCursor()
+	m.viewport.EnsureVisible(0, 0)
 	m.addRecentFile(path)
+
+	if meta.IsBinary {
+		m.showError("Warning: file appears to contain binary data")
+	}
 
 	// Start LSP for supported languages
 	m.startLSP()
@@ -224,20 +300,22 @@ func (m *Model) cut() {
 		for i := lineStart; i < lineEnd && m.buf.GapPosition() < m.buf.Len(); i++ {
 			m.buf.DeleteForward()
 		}
+		m.clampCursor()
+		m.syncGapToCursor()
 		m.modified = true
 	}
 }
 
 func (m *Model) paste() {
 	if m.clipboard.HasText() {
-		text := m.clipboard.Paste()
+		text := fileio.NormalizeLineEndings(m.clipboard.Paste())
 		m.undoStack.Push(buffer.Operation{
 			Type: "delete",
 			Pos:  m.buf.GapPosition(),
 			Text: text,
 		})
 		m.buf.InsertString(text)
-		m.cursor.Col += utf8.RuneCountInString(text)
+		m.cursor.Line, m.cursor.Col = m.buf.LineCol(m.buf.GapPosition())
 		m.modified = true
 		m.viewport.EnsureVisible(m.cursor.Line, m.cursor.Col)
 	}
@@ -277,17 +355,16 @@ func (m *Model) deleteSelection() {
 		return
 	}
 	text := m.getSelectedText()
-	m.undoStack.Push(buffer.Operation{
-		Type: "insert",
-		Pos:  m.selStart,
-		Text: text,
-	})
-
 	start := m.selStart
 	end := m.selEnd
 	if start > end {
 		start, end = end, start
 	}
+	m.undoStack.Push(buffer.Operation{
+		Type: "insert",
+		Pos:  start,
+		Text: text,
+	})
 
 	m.moveGapTo(start)
 	for i := 0; i < end-start; i++ {
@@ -295,6 +372,7 @@ func (m *Model) deleteSelection() {
 	}
 	m.selStart = -1
 	m.selEnd = -1
+	m.cursor.Line, m.cursor.Col = m.buf.LineCol(m.buf.GapPosition())
 	m.modified = true
 }
 

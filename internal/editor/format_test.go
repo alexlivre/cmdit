@@ -58,20 +58,46 @@ func TestFormatGoFile(t *testing.T) {
 	}
 }
 
-func TestFormatResetsUndo(t *testing.T) {
+func TestFormatPreservesUndo(t *testing.T) {
 	m := New()
 	m.mode = ModeNormal
 	m.language = "Go"
-	m.buf = buffer.NewBufferFromString("package main\nfunc main(){}\n")
+	orig := "package main\nfunc main(){}\n"
+	m.buf = buffer.NewBufferFromString(orig)
 	m.undoStack.Push(buffer.Operation{Type: "insert", Pos: 0, Text: "test"})
 
 	if !m.undoStack.CanUndo() {
 		t.Fatal("should have undo before format")
 	}
 
-	m.applyFormat()
+	if err := m.applyFormat(); err != nil {
+		t.Fatalf("applyFormat: %v", err)
+	}
 
-	if m.undoStack.CanUndo() {
-		t.Error("undo stack should be cleared after format")
+	if !m.undoStack.CanUndo() {
+		t.Fatal("undo stack should be preserved after format")
+	}
+	if m.buf.String() == orig {
+		t.Fatal("expected gofmt to format code")
+	}
+	m.undo()
+	if m.buf.String() != orig {
+		t.Errorf("undo after format should restore original; got %q, want %q", m.buf.String(), orig)
+	}
+}
+
+func TestFormatBuiltinJSON(t *testing.T) {
+	m := New()
+	m.mode = ModeNormal
+	m.language = "JSON"
+	m.buf = buffer.NewBufferFromString(`{"a":1,"b":[2,3]}`)
+
+	out, err := m.formatBuffer()
+	if err != nil {
+		t.Fatalf("formatBuffer JSON: %v", err)
+	}
+	want := "{\n    \"a\": 1,\n    \"b\": [\n        2,\n        3\n    ]\n}\n"
+	if out != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out, want)
 	}
 }
