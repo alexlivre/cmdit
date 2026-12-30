@@ -49,4 +49,6 @@ temp/
 
 # Build artifacts / cache
 .codegraph/
+.opentui-cache/
+.docs_cache/
 coverage  

@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — 2026-12-30
+
+### Added — OpenTUI Native UI/UX Engine & Win/Linux Multiplatform
+
+- **OpenTUI base UI/UX engine (`internal/opentui`, `internal/ui`)** — CGo-free Go binding (`purego`) to OpenTUI v0.9.19 (`libopentui.so` on Linux, `opentui.dll` on Windows, ABI v2). Yoga flexbox scene graph, rounded bordered floating modals, native truecolor `StyledChunk` rendering (zero ANSI roundtrip corruption), hardware cursor sync, mouse hit-testing, native terminal input parsing, bracketed paste, damage-tracked rendering, and window title updates.
+- **Cross-platform terminal layer (`internal/term`)** — POSIX termios + `SIGWINCH` on Linux/macOS and Win32 Console VT input/output + resize polling on Windows.
+- **Native system clipboard (`internal/clipboard`)** — OpenTUI host clipboard service (Wayland/X11/Win32) with OSC 52 fallback and OS tool fallbacks (`wl-copy`/`wl-paste`, `xclip`, `xsel`, `pbcopy`/`pbpaste`, PowerShell `Get-Clipboard`/`Set-Clipboard`).
+- **Collapsible File Explorer sidebar** (`Ctrl+B`) — browse workspace files, expand/collapse directories, click or Enter to open in a tab.
+- **New editing commands** — Duplicate Line (`Ctrl+Shift+D`), Delete Line (`Ctrl+Shift+K`), Move Line Up/Down (`Alt+Up`/`Alt+Down`), Toggle Line Comment (`Ctrl+/`), Replace All (`Alt+A`), Bracket Matching highlight, Relative Line Numbers, Document Statistics, Line Ending Toggle (`LF`/`CRLF`).
+- **Keyboard Shortcuts overlay** (`F1`) and **7 truecolor themes** (`dark`, `tokyo-night`, `catppuccin-mocha`, `dracula`, `monokai`, `solarized-dark`, `light`).
+- **Built-in JSON formatter** and expanded external formatters (`ruff`/`black`, `prettier`, `shfmt`, `taplo`).
+- **CLI flags** — `--version`, `--check-runtime`, `--theme`, `--line` / `+N`, `--readonly`, `--engine opentui|bubbletea`, and multi-file tab opening.
+- **Runtime installer scripts** — `scripts/fetch-opentui.sh` and `scripts/fetch-opentui.ps1`; updated `install.sh`, `install.ps1`, and `Makefile`.
+
+### Fixed
+
+- **Formatting preserves undo history** — Replaced `undoStack.Clear()` with a single composite undo entry so `Ctrl+Z` reverts formatting.
+- **Atomic file saves & line endings (`internal/fileio`)** — Temp-file + sync + safe cross-platform replace on Windows; CRLF/LF detection & preservation; UTF-8 BOM handling; binary file detection; 50 MiB size guard.
+- **Cross-platform config path** — Uses `$XDG_CONFIG_HOME/cmdit/config.json` (Linux) and `%APPDATA%\cmdit\config.json` (Windows), with automatic legacy fallback to `~/.cmdit/config.json`.
+- **Legacy view ANSI truncation** — Replaced byte-length slicing with ANSI-aware truncation and removed ANSI injection before Chroma tokenization.
+- **Modal keybindings** — Custom keybindings now only override in `ModeNormal` so typing in overlays is never hijacked.
+- **Welcome screen shortcuts** — `Ctrl+P`, `F5`, `F6`, and `F9` now work directly from the Welcome screen.
+- **Clipboard & selection fixes** — Multi-line paste cursor positioning, backwards selection undo offset, `cut()` cursor sync, and full state reset on `openFile()`.
+
 ## [0.4.3] — 2026-07-26
 
 ### Fixed

@@ -1,8 +1,9 @@
 # cmdit — Text editor for humans in the terminal
 
-[![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go)](https://go.dev)
-[![Tests](https://img.shields.io/badge/tests-175%2B%20passing-brightgreen)]()
-[![Version](https://img.shields.io/badge/version-v0.4.3-blue)](https://github.com/alexlivre/cmdit/releases)
+[![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go)](https://go.dev)
+[![UI Engine](https://img.shields.io/badge/UI%20Engine-OpenTUI%20v0.9.19-f5a94f)]()
+[![Tests](https://img.shields.io/badge/tests-185%2B%20passing-brightgreen)]()
+[![Version](https://img.shields.io/badge/version-v0.5.0-blue)](https://github.com/alexlivre/cmdit/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
 
@@ -30,6 +31,13 @@ A single binary, zero dependencies.
 
 ## ✨ Features
 
+- ✅ **OpenTUI native UI/UX engine** — Powered by OpenTUI v0.9.19 (Zig + Yoga flexbox + truecolor styled text + native input parser + damage-tracked rendering) via CGo-free Go bindings (`libopentui.so` on Linux, `opentui.dll` on Windows).
+- ✅ **File Explorer sidebar** — `Ctrl+B` toggles a collapsible workspace tree; click or Enter to open files in tabs.
+- ✅ **7 truecolor themes** — `F6` cycles `dark`, `tokyo-night`, `catppuccin-mocha`, `dracula`, `monokai`, `solarized-dark`, and `light`.
+- ✅ **Line operations & Replace All** — Duplicate (`Ctrl+Shift+D`), Delete (`Ctrl+Shift+K`), Move Up/Down (`Alt+Up`/`Alt+Down`), Toggle Comment (`Ctrl+/`), Replace All (`Alt+A`), Bracket Matching, Help Overlay (`F1`).
+- ✅ **Atomic cross-platform saves** — Temp-file + sync + safe Windows replace, CRLF/LF preservation, UTF-8 BOM, binary & size checks.
+- ✅ **System clipboard** — OpenTUI native clipboard service (Wayland/X11/Win32) with OSC 52 and OS tool fallbacks.
+- ✅ **Cross-platform** — Windows (VT console) & Linux (termios) + macOS. Legacy `--engine bubbletea` fallback retained.
 - ✅ **Modeless** — type like in any editor. No Normal/Insert modes.
 - ✅ **Mouse** — click to position cursor, drag to select, scroll to navigate.
 - ✅ **Familiar shortcuts** — Ctrl+S, Ctrl+Z, Ctrl+C, Ctrl+V. CUA standard.
