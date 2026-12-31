@@ -1,4 +1,4 @@
-.PHONY: build build-linux build-windows build-all run test lint clean fetch-opentui check-runtime
+.PHONY: build build-linux build-windows build-all run test lint clean fetch-opentui check-runtime flatpak
 
 GO := go
 OPENTUI_VERSION := v0.9.19
@@ -40,3 +40,6 @@ lint:
 
 clean:
 	rm -rf bin/
+
+flatpak:
+	bash flatpak/build.sh

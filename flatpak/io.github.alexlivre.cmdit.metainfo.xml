@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="console-application">
+  <id>io.github.alexlivre.cmdit</id>
+  <name>cmdit</name>
+  <summary>Text editor for humans in the terminal</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <description>
+    <p>
+      cmdit is a modern, modeless terminal text editor designed to feel immediately
+      familiar. Open, type, and exit using standard CUA shortcuts with mouse support,
+      tabs, splits, unlimited undo/redo, syntax highlighting, and a built-in file explorer.
+    </p>
+    <p>
+      Powered by the native OpenTUI flexbox rendering engine with truecolor themes,
+      atomic file saving, system clipboard integration, command palette, optional Vim mode,
+      and LSP client support.
+    </p>
+  </description>
+
+  <url type="homepage">https://github.com/alexlivre/cmdit</url>
+  <url type="bugtracker">https://github.com/alexlivre/cmdit/issues</url>
+  <url type="vcs-browser">https://github.com/alexlivre/cmdit</url>
+
+  <developer id="io.github.alexlivre">
+    <name>Alexb</name>
+  </developer>
+
+  <categories>
+    <category>Utility</category>
+    <category>TextEditor</category>
+    <category>ConsoleOnly</category>
+  </categories>
+
+  <provides>
+    <binary>cmdit</binary>
+  </provides>
+
+  <launchable type="desktop-id">io.github.alexlivre.cmdit.desktop</launchable>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.5.0" date="2026-12-30">
+      <description>
+        <p>Adopted OpenTUI v0.9.19 as native cross-platform UI/UX engine with 7 truecolor themes, file explorer sidebar, atomic saves, system clipboard integration, and new CLI flags.</p>
+      </description>
+    </release>
+    <release version="0.4.3" date="2026-07-26">
+      <description>
+        <p>Bug fixes across multi-cursor editing, indentation, LSP lifecycle, paging, and mouse selection.</p>
+      </description>
+    </release>
+  </releases>
+</component>

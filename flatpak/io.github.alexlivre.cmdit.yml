@@ -1,0 +1,47 @@
+id: io.github.alexlivre.cmdit
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: cmdit
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --filesystem=host
+  - --env=OPENTUI_LIB_DIR=/app/lib
+
+modules:
+  - name: cmdit
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 cmdit /app/bin/cmdit
+      - install -Dm755 libopentui.so /app/lib/libopentui.so
+      - install -Dm644 LICENSE /app/share/licenses/io.github.alexlivre.cmdit/LICENSE
+      - mkdir -p /app/share/licenses/io.github.alexlivre.cmdit/opentui
+      - install -m644 opentui/LICENSE* opentui/AUTHORS-LIBWEBP opentui/PATENTS-LIBWEBP opentui/FFMPEG-SOURCE.md /app/share/licenses/io.github.alexlivre.cmdit/opentui/
+      - install -Dm644 io.github.alexlivre.cmdit.desktop /app/share/applications/io.github.alexlivre.cmdit.desktop
+      - install -Dm644 io.github.alexlivre.cmdit.metainfo.xml /app/share/metainfo/io.github.alexlivre.cmdit.metainfo.xml
+      - install -Dm644 io.github.alexlivre.cmdit.svg /app/share/icons/hicolor/scalable/apps/io.github.alexlivre.cmdit.svg
+    sources:
+      - type: file
+        path: ../bin/cmdit-linux-amd64
+        dest-filename: cmdit
+      - type: file
+        path: ../.opentui-cache/linux-x64/libopentui.so
+        dest-filename: libopentui.so
+      - type: dir
+        path: ../.opentui-cache/linux-x64
+        dest: opentui
+        skip:
+          - libopentui.a
+          - libopentui.so
+          - opentui.h
+      - type: file
+        path: ../LICENSE
+      - type: file
+        path: io.github.alexlivre.cmdit.desktop
+      - type: file
+        path: io.github.alexlivre.cmdit.metainfo.xml
+      - type: file
+        path: io.github.alexlivre.cmdit.svg
