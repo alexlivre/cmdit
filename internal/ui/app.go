@@ -251,10 +251,26 @@ func (a *App) Run() error {
 	}
 	_ = a.sess.SetInputExpect(opentui.InputExpectReplies | opentui.InputExpectSentinel)
 
-	// Drain initial terminal setup sequences (alt screen, mouse, queries).
+	// Advance terminal setup state machine until output packets finish publishing so the
+	// first renderFrame() does not fail with OT_INVALID_PHASE (still in SETTING_UP).
 	now := func() uint64 { return uint64(time.Now().UnixNano()) }
-	_, _ = a.sess.Pump(now(), 32)
-	_ = a.drainStdout()
+	setupDeadline := time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(setupDeadline) {
+		res, err := a.sess.Pump(now(), 32)
+		_ = a.drainStdout()
+		if err != nil || res.Status == opentui.PumpIdle || res.Status == opentui.PumpClosed {
+			break
+		}
+		if res.Status == opentui.PumpWaitUntil && res.DeadlineNS > 0 {
+			if ts := now(); res.DeadlineNS > ts {
+				wait := time.Duration(res.DeadlineNS - ts)
+				if wait > 50*time.Millisecond {
+					wait = 50 * time.Millisecond
+				}
+				time.Sleep(wait)
+			}
+		}
+	}
 
 	defer func() {
 		// Graceful terminal restoration through OpenTUI before restoring termios/console.
@@ -305,13 +321,13 @@ func (a *App) Run() error {
 	var pendingInput []byte
 
 	for !a.shouldQuit {
-		// Render frame if dirty
+		// Render frame if dirty; keep dirty=true if the session is still transitioning phases.
 		if dirty {
 			a.updateWindowTitle()
 			if err := a.renderFrame(false); err == nil {
 				_ = a.drainStdout()
+				dirty = false
 			}
-			dirty = false
 		}
 
 		select {
@@ -439,6 +455,10 @@ func (a *App) handleInputEvent(ev opentui.InputEvent) bool {
 	case opentui.InputReply:
 		if len(ev.Raw) > 0 {
 			_ = a.sess.SendCapabilityResponse(ev.Raw)
+			// Per OpenTUI ABI v2: clear SENTINEL/REPLIES once the DA1 reply (CSI ? ... c) arrives.
+			if len(ev.Raw) >= 4 && ev.Raw[0] == 0x1b && ev.Raw[1] == '[' && ev.Raw[2] == '?' && ev.Raw[len(ev.Raw)-1] == 'c' {
+				_ = a.sess.SetInputExpect(0)
+			}
 		}
 		return false
 

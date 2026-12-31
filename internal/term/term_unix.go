@@ -33,9 +33,10 @@ func EnterRaw() (*RawState, error) {
 	raw.Lflag &^= unix.ECHO | unix.ECHONL | unix.ICANON | unix.ISIG | unix.IEXTEN
 	raw.Cflag &^= unix.CSIZE | unix.PARENB
 	raw.Cflag |= unix.CS8
-	// Read returns immediately with up to 1 byte or after 100ms timeout
-	raw.Cc[unix.VMIN] = 0
-	raw.Cc[unix.VTIME] = 1
+	// Block until at least 1 byte arrives so Go's os.Stdin.Read does not turn a
+	// VTIME=1 timeout (0-byte read) into a spurious io.EOF that kills the input loop.
+	raw.Cc[unix.VMIN] = 1
+	raw.Cc[unix.VTIME] = 0
 
 	if err := unix.IoctlSetTermios(fd, ioctlSetTermios, &raw); err != nil {
 		return nil, err
