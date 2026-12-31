@@ -7,6 +7,7 @@ import (
 )
 
 func TestThemeSwitchF6(t *testing.T) {
+	isolateConfigEnv(t)
 	m := New()
 	m.mode = ModeNormal
 	initialTheme := m.config.Theme
@@ -22,6 +23,7 @@ func TestThemeSwitchF6(t *testing.T) {
 }
 
 func TestThemeFullCycle(t *testing.T) {
+	isolateConfigEnv(t)
 	m := New()
 	m.mode = ModeNormal
 

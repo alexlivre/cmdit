@@ -7,6 +7,7 @@ import (
 )
 
 func TestWordWrapToggle(t *testing.T) {
+	isolateConfigEnv(t)
 	m := New()
 	m.mode = ModeNormal
 

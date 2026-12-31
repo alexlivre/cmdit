@@ -13,6 +13,7 @@ func keyRune(r rune) tea.KeyMsg {
 
 // TestVimModeToggle verifies that F5 toggles VimMode on and off.
 func TestVimModeToggle(t *testing.T) {
+	isolateConfigEnv(t)
 	m := New()
 	m.mode = ModeNormal
 

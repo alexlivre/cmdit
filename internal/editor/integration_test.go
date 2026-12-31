@@ -110,13 +110,7 @@ func TestThemeChangeDoesntCrash(t *testing.T) {
 
 // TestConfigPersistence tests that SaveConfig writes and LoadConfig reads correctly
 func TestConfigPersistence(t *testing.T) {
-	dir := t.TempDir()
-	// Override home dir via environment
-	t.Setenv("USERPROFILE", dir)
-	t.Setenv("HOME", dir)
-
-	origDir, _ := os.UserHomeDir()
-	_ = origDir
+	isolateConfigEnv(t)
 
 	cfg := DefaultConfig()
 	cfg.Theme = "dracula"

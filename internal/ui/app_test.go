@@ -12,6 +12,13 @@ import (
 )
 
 func TestOpenTUIAppHeadlessViews(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("HOME", cfgDir)
+	t.Setenv("USERPROFILE", cfgDir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(cfgDir, "config"))
+	t.Setenv("APPDATA", filepath.Join(cfgDir, "appdata"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(cfgDir, "localappdata"))
+
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 

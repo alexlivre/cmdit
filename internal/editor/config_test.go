@@ -3,8 +3,35 @@ package editor
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "cmdit-editor-test-*")
+	if err != nil {
+		os.Exit(1)
+	}
+	_ = os.Setenv("HOME", dir)
+	_ = os.Setenv("USERPROFILE", dir)
+	_ = os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	_ = os.Setenv("APPDATA", filepath.Join(dir, "appdata"))
+	_ = os.Setenv("LOCALAPPDATA", filepath.Join(dir, "localappdata"))
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func isolateConfigEnv(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("APPDATA", filepath.Join(dir, "appdata"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "localappdata"))
+	return dir
+}
 
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
@@ -70,9 +97,7 @@ func TestConfigRoundtrip(t *testing.T) {
 }
 
 func TestLoadConfigDefaultsWhenNoFile(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("USERPROFILE", dir)
-	t.Setenv("HOME", dir)
+	isolateConfigEnv(t)
 
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -85,9 +110,7 @@ func TestLoadConfigDefaultsWhenNoFile(t *testing.T) {
 }
 
 func TestConfigModelIntegration(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("USERPROFILE", dir)
-	t.Setenv("HOME", dir)
+	isolateConfigEnv(t)
 
 	m := New()
 
@@ -100,11 +123,7 @@ func TestConfigModelIntegration(t *testing.T) {
 }
 
 func TestSaveLoadConfigRoundtrip(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	// Override home directory so configPath() uses temp dir
-	t.Setenv("USERPROFILE", tmpDir) // Windows
-	t.Setenv("HOME", tmpDir)        // Unix
+	isolateConfigEnv(t)
 
 	cfg := Config{
 		AutoCloseEnabled: false,
@@ -154,14 +173,16 @@ func TestSaveLoadConfigRoundtrip(t *testing.T) {
 }
 
 func TestLoadConfigCorruptedJSON(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Setenv("USERPROFILE", tmpDir)
-	t.Setenv("HOME", tmpDir)
+	isolateConfigEnv(t)
 
-	// Write invalid JSON to the config file
-	configFile := tmpDir + "/.cmdit/config.json"
-	os.MkdirAll(tmpDir+"/.cmdit", 0700)
-	os.WriteFile(configFile, []byte("not valid json {{{"), 0600)
+	// Write invalid JSON to the OS-standard config path
+	configFile := ConfigFilePath()
+	if err := os.MkdirAll(filepath.Dir(configFile), 0700); err != nil {
+		t.Fatalf("mkdir config dir: %v", err)
+	}
+	if err := os.WriteFile(configFile, []byte("not valid json {{{"), 0600); err != nil {
+		t.Fatalf("write corrupted config: %v", err)
+	}
 
 	cfg, err := LoadConfig()
 	if err == nil {
