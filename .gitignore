@@ -51,10 +51,4 @@ temp/
 .codegraph/
 .opentui-cache/
 .docs_cache/
-coverage
-dist/
-.flatpak-builder/
-flatpak/.flatpak-builder/
-flatpak/build-dir/
-flatpak/repo/
-*.flatpak
+coverage  
