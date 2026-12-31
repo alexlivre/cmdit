@@ -84,36 +84,43 @@ irm https://raw.githubusercontent.com/alexlivre/cmdit/main/install.ps1 | iex
 
 **Linux / macOS:**
 ```bash
-curl -sSL https://raw.githubusercontent.com/alexlivre/cmdit/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/alexlivre/cmdit/main/install.sh | bash
 ```
+
+> Installs `cmdit` to `~/.local/bin` (or `/usr/local/bin` if writable; override with `INSTALL_DIR`), verifies the release SHA-256 checksum when available, and installs the matching OpenTUI `v0.9.19` native library into `${XDG_DATA_HOME:-~/.local/share}/cmdit/lib`.
 
 ### Pre-compiled
 
-```bash
-# Download the binary for your platform at:
-# https://github.com/alexlivre/cmdit/releases
+Download the binary for your platform from [GitHub Releases](https://github.com/alexlivre/cmdit/releases) and also install the OpenTUI runtime library (`scripts/fetch-opentui.sh` on Linux/macOS or `scripts/fetch-opentui.ps1` on Windows):
 
+```bash
 # Linux/macOS
 chmod +x cmdit
-sudo mv cmdit /usr/local/bin/
+mv cmdit ~/.local/bin/
 
-# Windows
-# Move cmdit.exe to a folder in PATH
+# Install OpenTUI v0.9.19 native runtime into ~/.local/share/cmdit/lib
+mkdir -p ~/.local/share/cmdit/lib
+bash scripts/fetch-opentui.sh /tmp/opentui-cache
+cp /tmp/opentui-cache/*/libopentui.* ~/.local/share/cmdit/lib/
+rm -rf /tmp/opentui-cache
+
+# Verify
+cmdit --check-runtime
+
+# Windows: place cmdit.exe and opentui.dll together in a folder on PATH
 ```
 
-### Go Install
-
-```bash
-go install github.com/alexlivre/cmdit/cmd/cmdit@latest
-```
-
-### Build from source
+### Build from source (recommended for latest `main`)
 
 ```bash
 git clone https://github.com/alexlivre/cmdit.git
 cd cmdit
-go build -o cmdit ./cmd/cmdit
+bash scripts/fetch-opentui.sh .opentui-cache   # Linux/macOS (Windows: scripts/fetch-opentui.ps1)
+make build
+./bin/cmdit --check-runtime
 ```
+
+> Note: `go install` currently references the Go module path `github.com/alexb/cmdit/cmd/cmdit` and does not bundle `libopentui.so` / `opentui.dll` automatically. Run `scripts/fetch-opentui.*` for the OpenTUI engine, or pass `--engine bubbletea` for the legacy pure-Go fallback.
 
 ---
 
