@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Modal keybindings** — Custom keybindings now only override in `ModeNormal` so typing in overlays is never hijacked.
 - **Welcome screen shortcuts** — `Ctrl+P`, `F5`, `F6`, and `F9` now work directly from the Welcome screen.
 - **Clipboard & selection fixes** — Multi-line paste cursor positioning, backwards selection undo offset, `cut()` cursor sync, and full state reset on `openFile()`.
+- **OpenTUI interactive startup (`internal/ui`)** — Pump terminal setup until `PumpIdle`/`PumpClosed` before the first frame (preventing silent `OT_INVALID_PHASE` errors), keep `dirty` set on transient phase errors, and clear `InputExpect` flags when the DA1 sentinel reply arrives.
+- **POSIX raw terminal stdin (`internal/term`)** — Use `VMIN=1, VTIME=0` instead of `VMIN=0, VTIME=1` so Go's `os.Stdin.Read` no longer turns a 100 ms read timeout into a spurious `io.EOF` that killed keyboard/mouse input.
+- **Installers & CI hardening** — `install.sh` now checks `curl`/`unzip`, uses `curl -fsSL`, verifies SHA-256 against `checksums.txt`, cleans all temp files via `mktemp -d` + `trap`, and installs to `~/.local/bin` without requiring `sudo`; `install.ps1` adds SHA-256 verification and `try/finally` cleanup; CI and Release workflows bumped from Go `1.23` to `1.25`; test suites isolate `XDG_CONFIG_HOME`/`APPDATA`/`LOCALAPPDATA` so CI tests never leak `config.json`.
 
 ## [0.4.3] — 2026-07-26
 

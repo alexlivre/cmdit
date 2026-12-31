@@ -9,14 +9,20 @@ irm https://raw.githubusercontent.com/alexlivre/cmdit/main/install.ps1 | iex
 
 **Linux / macOS:**
 ```bash
-curl -sSL https://raw.githubusercontent.com/alexlivre/cmdit/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/alexlivre/cmdit/main/install.sh | bash
+```
+
+Verify the binary and OpenTUI native runtime:
+```bash
+cmdit --check-runtime
 ```
 
 ## Open a file
 
 ```bash
-cmdit myfile.txt       # Opens existing or creates new
-cmdit                  # Welcome screen with recent files
+cmdit myfile.txt             # Opens existing or creates new
+cmdit +42 main.go README.md  # Open multiple tabs, jump to line 42
+cmdit                        # Welcome screen with recent files
 ```
 
 ## Start typing
@@ -47,19 +53,26 @@ That's it. You're done.
 | Feature | How |
 |---------|-----|
 | See all commands | `Ctrl+P` |
+| File explorer sidebar | `Ctrl+B` |
+| Shortcuts help overlay | `F1` |
 | Search | `Ctrl+F` |
-| Replace | `Ctrl+H` |
+| Replace / Replace All | `Ctrl+H` / `Alt+A` |
 | Open another file | `Ctrl+O` |
+| Duplicate / delete line | `Ctrl+Shift+D` / `Ctrl+Shift+K` |
+| Move line up / down | `Alt+Up` / `Alt+Down` |
+| Toggle line comment | `Ctrl+/` |
 | New tab | `Ctrl+T` |
 | Switch tab | `F8` next / `F7` prev |
 | Close tab | `Ctrl+W` |
 | Split screen | `Ctrl+\` |
-| Change theme | `F6` |
+| Cycle 7 truecolor themes | `F6` |
 | Vim mode | `F5` |
 | Word wrap | `Alt+Z` |
 | Rename file | `F2` |
 | Save as... | `F3` |
 | Toggle auto-save | `F9` |
+
+Config is stored at `$XDG_CONFIG_HOME/cmdit/config.json` (Linux) or `%APPDATA%\cmdit\config.json` (Windows), with legacy fallback to `~/.cmdit/config.json`.
 
 ---
 

@@ -32,6 +32,10 @@
 | `Ctrl+X` | Cut selection (or line) |
 | `Ctrl+V` | Paste |
 | `Ctrl+A` | Select all |
+| `Ctrl+Shift+D` | Duplicate line |
+| `Ctrl+Shift+K` | Delete line |
+| `Alt+Up / Alt+Down` | Move line up / down |
+| `Ctrl+/` | Toggle line comment |
 | `Backspace` | Delete char left |
 | `Delete` | Delete char right |
 | `Tab` | Insert 4 spaces |
@@ -56,17 +60,20 @@
 |---------|--------|
 | `Ctrl+F` | Find |
 | `Ctrl+H` | Find & replace |
+| `Alt+A` | Replace all (in replace mode) |
 
 ## Tools
 
 | Shortcut | Action |
 |---------|--------|
 | `Ctrl+P` | Command palette |
+| `Ctrl+B` | Toggle file explorer sidebar |
+| `F1` | Keyboard shortcuts overlay |
 | `F4` | Toggle auto-close brackets |
 | `F5` | Toggle Vim mode |
-| `F6` | Next theme |
+| `F6` | Cycle 7 truecolor themes (`dark`, `tokyo-night`, `catppuccin-mocha`, `dracula`, `monokai`, `solarized-dark`, `light`) |
 | `Alt+Z` | Toggle word wrap |
-| `Esc` | Close palette / cancel |
+| `Esc` | Close modal / cancel |
 
 ## Vim Mode (toggle with `F5`)
 

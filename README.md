@@ -11,7 +11,7 @@
 Open, type, exit. Works like Notepad. **Zero learning curve.**
 
 Designed to run both on your desktop and via SSH on servers.
-A single binary, zero dependencies.
+Native OpenTUI rendering with CGo-free Go bindings (`purego`) and zero ncurses dependency.
 
 ---
 
@@ -57,13 +57,11 @@ A single binary, zero dependencies.
 - ✅ **LSP client** — Auto-starts gopls for Go. Error and warning diagnostics on the status bar. Extensible to Python, Rust, TypeScript.
 - ✅ **Auto-close brackets** — Automatically closes `() [] {} "" '' \`\``. Smart-skip: typing the closing bracket skips the existing character.
 - ✅ **Built-in Vim mode** — `F5` activates Vim mode (Normal/Insert/Visual/Command) with `hjkl`, `dd`, `yy`, `p`, `u`, `:w`, `:q`, `:wq`. Built-in, no plugins.
-- ✅ **Theme switching** — `F6` cycles through 5 themes in real time: dark, light, monokai, dracula, solarized-dark.
 - ✅ **Word wrap** — `Alt+Z` toggles line wrapping in the viewport.
-- ✅ **Format on save** — Automatically formats code on save (gofmt, black, rustfmt).
-- ✅ **JSON configuration** — `~/.cmdit/config.json` persists preferences across sessions.
-- ✅ **Customizable keybindings** — Remap any key via `config.json`.
-- ✅ **Single binary** — One file. Copy and run. Zero dependencies.
-- ✅ **Cross-platform** — Windows, Linux, macOS. Desktop and SSH server.
+- ✅ **Format on save** — Automatically formats code on save (`gofmt`, `ruff`/`black`, `rustfmt`, `prettier`, `shfmt`, `taplo`, built-in JSON formatter).
+- ✅ **JSON configuration** — `$XDG_CONFIG_HOME/cmdit/config.json` (Linux) or `%APPDATA%\cmdit\config.json` (Windows), with legacy fallback to `~/.cmdit/config.json`.
+- ✅ **Customizable keybindings** — Remap any key via `config.json` (applied only in `ModeNormal` so modals are never hijacked).
+- ✅ **Verified installers** — `install.sh` (Linux/macOS, user-local `~/.local/bin` + SHA-256 check) and `install.ps1` (Windows PowerShell + SHA-256 check) install both `cmdit` and the pinned OpenTUI `v0.9.19` library.
 
 ### 📋 Planned (v5)
 
@@ -135,7 +133,20 @@ cmdit new-file.txt
 
 # Open without file (welcome screen)
 cmdit
+
+# Open multiple tabs, jump to line, pick theme or read-only mode
+cmdit +42 main.go README.md --theme tokyo-night
+cmdit --readonly config.json
+
+# Verify version, config path, and OpenTUI native runtime
+cmdit --version
+cmdit --check-runtime
+
+# Legacy Bubble Tea fallback
+cmdit --engine bubbletea main.go
 ```
+
+For a 5-minute walkthrough see [QUICKSTART.md](QUICKSTART.md); for the full printable table see [CHEATSHEET.md](CHEATSHEET.md).
 
 ---
 
@@ -173,6 +184,10 @@ cmdit
 | `Ctrl+X` | Cut |
 | `Ctrl+V` | Paste |
 | `Ctrl+A` | Select all |
+| `Ctrl+Shift+D` | Duplicate line |
+| `Ctrl+Shift+K` | Delete line |
+| `Alt+Up / Alt+Down` | Move line up / down |
+| `Ctrl+/` | Toggle line comment |
 | `Backspace` | Delete character to the left |
 | `Delete` | Delete character to the right |
 | `Tab` | Insert 4 spaces |
@@ -197,13 +212,19 @@ cmdit
 |---------|--------|
 | `Ctrl+F` | Find |
 | `Ctrl+H` | Find and replace |
+| `Alt+A` | Replace all (in replace mode) |
 
-### Commands
+### Commands & Tools
 
 | Shortcut | Action |
 |---------|--------|
 | `Ctrl+P` | Command palette |
-| `Esc` | Close palette / cancel |
+| `Ctrl+B` | Toggle file explorer sidebar |
+| `F1` | Keyboard shortcuts overlay |
+| `F5` | Toggle Vim mode |
+| `F6` | Cycle 7 truecolor themes |
+| `Alt+Z` | Toggle word wrap |
+| `Esc` | Close modal / cancel |
 
 ---
 
@@ -223,7 +244,7 @@ cmdit
 | Splits | ✅ | ✅ | ❌ | ✅ | ✅ |
 | Multi-cursor | ✅ | ❌ | ❌ | ✅ | ✅ |
 | Native LSP | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Single Binary | ✅ | ✅ | ✅ | ✅ | ✅ |
+| No CGo / ncurses | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Learning curve | 🟢 seconds | 🔴 months | 🟢 seconds | 🟡 days | 🟢 minutes |
 
 ---
@@ -232,81 +253,70 @@ cmdit
 
 ```
 cmdit/
-├── cmd/cmdit/main.go            # Entry point (SplitContainer → TabManager → editor.Model)
+├── cmd/cmdit/main.go            # Entry point (OpenTUI default, --engine bubbletea fallback)
 ├── internal/
 │   ├── buffer/                  # Gap buffer + cursor + undo stack + line cache
-│   ├── clipboard/               # Internal clipboard
+│   ├── clipboard/               # OpenTUI native clipboard + OSC 52 + OS tool fallbacks
 │   ├── command/                 # Command palette + action registry
-│   ├── editor/                  # Main Bubble Tea model
-│   │   ├── editor.go            # Model, Init, Update, helpers
-│   │   ├── state.go             # State structs (Search, Palette, FilePicker, etc.)
-│   │   ├── interfaces.go        # Interfaces (FileLoader, SyntaxHighlighter, etc.)
-│   │   ├── view.go              # Main view + rendering
-│   │   ├── view_welcome.go      # Welcome screen rendering
-│   │   ├── view_palette.go      # Command palette rendering
-│   │   ├── view_filepicker.go   # File picker rendering
-│   │   ├── view_modes.go        # Other mode renderings (save-as, confirm, etc.)
-│   │   ├── keys.go              # Main key dispatch
-│   │   ├── keys_search.go       # Search/replace key handling
-│   │   ├── keys_palette.go      # Command palette key handling
-│   │   ├── keys_filepicker.go   # File picker key handling
-│   │   ├── keys_modes.go        # Other mode key handling
-│   │   ├── actions.go           # Commands (save, undo, clipboard, etc.)
-│   │   └── lsp_integration.go   # LSP integration
-│   ├── fileio/                  # File load/save/rename (with size limits)
-│   ├── highlight/               # Syntax highlighting via Chroma
+│   ├── editor/                  # Core editor model, modes, keybindings, config, Vim mode, formatting
+│   ├── fileio/                  # Atomic cross-platform load/save/rename (LF/CRLF, BOM, 50 MiB guard)
+│   ├── highlight/               # Syntax highlighting via Chroma + 7 truecolor theme palettes
 │   ├── lsp/                     # LSP client (JSON-RPC 2.0)
-│   ├── renderer/                # Viewport (scroll, resize)
-│   └── tabs/                    # Tabs and splits
-│       ├── tabmanager.go        # TabManager (editor.Model container)
-│       └── split.go             # SplitContainer (pane layout)
-├── bin/                         # Compiled binaries
-├── go.mod / go.sum              # Go dependencies
-├── Makefile                     # Build, test, cross-compile
-└── .opencode/plans/             # Implementation plans
+│   ├── opentui/                 # CGo-free purego bindings to OpenTUI v0.9.19 (ABI v2)
+│   ├── renderer/                # Legacy viewport (scroll, resize)
+│   ├── tabs/                    # Legacy Bubble Tea TabManager + SplitContainer
+│   ├── term/                    # Cross-platform terminal layer (POSIX termios/SIGWINCH, Win32 VT)
+│   └── ui/                      # OpenTUI flexbox app, scene rendering, input dispatch, file explorer
+├── scripts/
+│   ├── fetch-opentui.sh         # Fetch pinned OpenTUI native runtime (Linux/macOS)
+│   └── fetch-opentui.ps1        # Fetch pinned OpenTUI native runtime (Windows)
+├── install.sh / install.ps1     # One-line installers with SHA-256 verification
+├── go.mod / go.sum              # Go 1.25+ dependencies
+└── Makefile                     # Build, fetch-opentui, check-runtime, test, lint
 ```
 
 ### Technology stack
 
 | Layer | Technology | Reason |
 |-------|------------|--------|
-| Language | **Go 1.24+** | Single binary, cross-compile, predictable performance |
-| TUI | **Bubble Tea + Lip Gloss** | Elm-like architecture, composable components |
-| Syntax | **Chroma** | 500+ languages, no CGo, fast |
-| Text structure | **Gap Buffer** | O(1) for localized edits, simple |
+| Language | **Go 1.25+** | Fast cross-compile, predictable performance, CGo-free |
+| UI Engine | **OpenTUI v0.9.19 (ABI v2 via purego)** | Native Yoga flexbox, truecolor StyledChunks, damage-tracked rendering, native mouse/input/clipboard |
+| Legacy Fallback | **Bubble Tea + Lip Gloss** | Available via `--engine bubbletea` without native library |
+| Syntax | **Chroma** | 500+ languages, pure Go, fast |
+| Text structure | **Gap Buffer** | O(1) localized edits, simple |
 
 ### Design decisions
 
 - **Modeless-first**: the editor is always in insertion mode. Commands are accessed via CUA shortcuts or palette.
-- **Progressive disclosure**: advanced features are gradually discovered via command palette.
-- **Single binary**: native static compilation in Go. Trivial distribution (`scp cmdit server:/usr/local/bin/`).
+- **Progressive disclosure**: advanced features are gradually discovered via command palette and `F1` help overlay.
+- **CGo-free native runtime**: loads `libopentui.so` / `opentui.dll` / `libopentui.dylib` dynamically via `purego` (no CGo toolchain or ncurses required).
 
 ---
 
 ## 🧪 Tests
 
 ```bash
-# Run all tests
-go test ./...
+# Run all tests with race detector and coverage
+go test -count=1 -race -cover ./...
 
-# With coverage
-go test ./... -cover
-
-# Current result
-# 175+ tests passing across 8 packages
-# buffer (86.5%) | clipboard (100%) | command (100%) | editor (45.5%)
-# fileio (90.9%) | highlight (59.3%) | renderer (84.8%) | tabs (26.2%)
-# go vet ./... ✅ no warnings
-# 5 benchmarks passing
+# Vet and format check
+go vet ./...
+gofmt -l .
 ```
+
+Tests run across Linux, Windows, and macOS on Go 1.25 and 1.26 in CI (config directories are isolated per test via `XDG_CONFIG_HOME` / `APPDATA`).
 
 ---
 
 ## 📦 Build
 
 ```bash
-# Local build
-make build          # → bin/cmdit.exe
+# Fetch pinned OpenTUI v0.9.19 native runtime
+make fetch-opentui  # Linux/macOS (Windows: scripts/fetch-opentui.ps1)
+
+# Local build & runtime smoke check
+make build          # → bin/cmdit
+make check-runtime  # verifies OpenTUI ABI v2 + headless render
 
 # Cross-compile (all platforms)
 make build-all      # → bin/cmdit-linux-amd64
@@ -339,26 +349,23 @@ make lint
 | 11 | ✅ | Production: installers, quickstart, cheatsheet |
 | 12 | ✅ | Performance optimization: line cache, MoveGapTo O(n), search optimizations |
 | 13 | ✅ | Code quality: state structs, file organization, interfaces, error handling |
+| 14 | ✅ | OpenTUI v0.9.19 native engine, atomic Win/Linux I/O, native clipboard, explorer, 7 truecolor themes (`v0.5.0`) |
+
+---
+
+## 📚 Documentation
+
+- [QUICKSTART.md](QUICKSTART.md) — 5-minute guide
+- [CHEATSHEET.md](CHEATSHEET.md) — shortcut reference
+- [CHANGELOG.md](CHANGELOG.md) — release history (`v0.5.0` latest)
+- [CONTRIBUTING.md](CONTRIBUTING.md) — contribution workflow
+- [SECURITY.md](SECURITY.md) — security policy
 
 ---
 
 ## 🤝 Contributing
 
-Contributions are welcome!
-
-1. Fork the repository
-2. Create a branch: `git checkout -b feature/name`
-3. Commit: `git commit -m "feat: description"`
-4. Push: `git push origin feature/name`
-5. Open a Pull Request
-
-**Commit conventions:**
-`feat:` new feature
-`fix:` bug fix
-`refactor:` refactoring
-`test:` tests
-`docs:` documentation
-`chore:` maintenance
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and PR guidelines.
 
 ---
 

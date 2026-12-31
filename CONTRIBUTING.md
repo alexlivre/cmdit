@@ -7,8 +7,10 @@
 ```bash
 git clone https://github.com/alexlivre/cmdit.git
 cd cmdit
-go build -o bin/cmdit.exe ./cmd/cmdit
-go test ./...
+make fetch-opentui   # Linux/macOS (Windows: scripts/fetch-opentui.ps1)
+make build
+./bin/cmdit --check-runtime
+go test -race ./...
 ```
 
 ## Branching Strategy
